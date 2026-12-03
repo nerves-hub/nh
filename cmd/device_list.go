@@ -133,10 +133,59 @@ request, and a server that passes it isn't checked again for a day.`,
 func init() {
 	deviceListCmd.Flags().Int("page", 0, "page number to fetch")
 	deviceListCmd.Flags().Int("page-size", 0, "number of devices per page")
-	deviceListCmd.Flags().String("sort", "", "sort by column, e.g. identifier or identifier:desc (see --help for the columns)")
-	deviceListCmd.Flags().StringArray("filter", nil, "filter results as key:value; repeatable, e.g. --filter tags:prod (see --help for the keys)")
-	deviceListCmd.Flags().StringP("query", "q", "", `advanced query expression, e.g. 'metric:cpu_temp > 70'`)
+	addDeviceQueryFlags(deviceListCmd, "see --help")
 	deviceCmd.AddCommand(deviceListCmd)
+}
+
+// addDeviceQueryFlags adds the flags that pick and order devices, which
+// `nh device list` and `nh device export` share. help says where the columns
+// and filter keys are described.
+func addDeviceQueryFlags(cmd *cobra.Command, help string) {
+	cmd.Flags().String("sort", "", "sort by column, e.g. identifier or identifier:desc ("+help+" for the columns)")
+	cmd.Flags().StringArray("filter", nil, "filter results as key:value; repeatable, e.g. --filter tags:prod ("+help+" for the keys)")
+	cmd.Flags().StringP("query", "q", "", `advanced query expression, e.g. 'metric:cpu_temp > 70'`)
+}
+
+// deviceQuery is what the flags addDeviceQueryFlags adds ask for, checked.
+type deviceQuery struct {
+	sortColumn    string
+	sortDirection string
+	filters       map[string]string
+	advancedQuery string
+}
+
+// usesAdvancedQuery reports whether q sends an advanced query, through
+// --query or --filter advanced_query:...
+func (q deviceQuery) usesAdvancedQuery() bool {
+	return q.advancedQuery != "" || q.filters["advanced_query"] != ""
+}
+
+// readDeviceQueryFlags reads and checks the flags addDeviceQueryFlags added.
+// everyDevice finishes the message for an empty --query, e.g. "list every
+// device".
+func readDeviceQueryFlags(cmd *cobra.Command, everyDevice string) (deviceQuery, error) {
+	var q deviceQuery
+	var err error
+	if s, _ := cmd.Flags().GetString("sort"); s != "" {
+		if q.sortColumn, q.sortDirection, err = parseSort(s); err != nil {
+			return deviceQuery{}, err
+		}
+	}
+
+	rawFilters, _ := cmd.Flags().GetStringArray("filter")
+	if q.filters, err = parseFilters(rawFilters); err != nil {
+		return deviceQuery{}, err
+	}
+
+	q.advancedQuery, _ = cmd.Flags().GetString("query")
+	q.advancedQuery = strings.TrimSpace(q.advancedQuery)
+	if cmd.Flags().Changed("query") && q.advancedQuery == "" {
+		return deviceQuery{}, fmt.Errorf("--query is empty: give a query expression, or leave out --query to %s", everyDevice)
+	}
+	if q.advancedQuery != "" && q.filters["advanced_query"] != "" {
+		return deviceQuery{}, errors.New("--query and --filter advanced_query:... are the same filter; use one")
+	}
+	return q, nil
 }
 
 // parseFilters turns repeated "key:value" flag values into a map, checked
@@ -206,27 +255,9 @@ func runDeviceList(cmd *cobra.Command, _ []string) error {
 		return errors.New("--page and --page-size must not be negative")
 	}
 
-	var sortColumn, sortDirection string
-	if s, _ := cmd.Flags().GetString("sort"); s != "" {
-		sortColumn, sortDirection, err = parseSort(s)
-		if err != nil {
-			return err
-		}
-	}
-
-	rawFilters, _ := cmd.Flags().GetStringArray("filter")
-	filters, err := parseFilters(rawFilters)
+	q, err := readDeviceQueryFlags(cmd, "list every device")
 	if err != nil {
 		return err
-	}
-
-	advancedQuery, _ := cmd.Flags().GetString("query")
-	advancedQuery = strings.TrimSpace(advancedQuery)
-	if cmd.Flags().Changed("query") && advancedQuery == "" {
-		return errors.New("--query is empty: give a query expression, or leave out --query to list every device")
-	}
-	if advancedQuery != "" && filters["advanced_query"] != "" {
-		return errors.New("--query and --filter advanced_query:... are the same filter; use one")
 	}
 
 	client, err := newAuthedClient(cfg)
@@ -236,7 +267,7 @@ func runDeviceList(cmd *cobra.Command, _ []string) error {
 
 	// A server that doesn't know the advanced query would answer with every
 	// device, as if they all matched.
-	if advancedQuery != "" || filters["advanced_query"] != "" {
+	if q.usesAdvancedQuery() {
 		if err := requireAdvancedQuery(cmd.Context(), cfg, client, org, product); err != nil {
 			return err
 		}
@@ -245,10 +276,10 @@ func runDeviceList(cmd *cobra.Command, _ []string) error {
 	result, err := client.ListDevices(cmd.Context(), org, product, api.ListDevicesOptions{
 		Page:          page,
 		PageSize:      pageSize,
-		Sort:          sortColumn,
-		SortDirection: sortDirection,
-		Query:         advancedQuery,
-		Filters:       filters,
+		Sort:          q.sortColumn,
+		SortDirection: q.sortDirection,
+		Query:         q.advancedQuery,
+		Filters:       q.filters,
 	})
 	if err != nil {
 		return err
@@ -264,7 +295,7 @@ func runDeviceList(cmd *cobra.Command, _ []string) error {
 	}
 
 	if len(result.Devices) == 0 {
-		if advancedQuery != "" || len(filters) > 0 {
+		if q.advancedQuery != "" || len(q.filters) > 0 {
 			fmt.Fprintf(w, "No devices in %s/%s match the given --query/--filter.\n", org, product)
 		} else {
 			fmt.Fprintf(w, "No devices found in %s/%s.\n", org, product)

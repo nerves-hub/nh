@@ -39,11 +39,11 @@ import (
 	"time"
 )
 
-// DeviceImportFormatTrustAndGo is the only manifest format
-// POST .../devices/import understands: a Microchip Trust&Go manifest. The
-// server reads the format from a "format" request header and defaults to this
-// one; any other value makes its background job fail without importing
-// anything.
+// DeviceImportFormatTrustAndGo is a Microchip Trust&Go manifest, the format
+// POST .../devices/import reads when the request doesn't name one in its
+// "format" header. DeviceImportFormatCSV is the other. NervesHub v2.5.4 and
+// earlier know only this one, and accept any other value only to fail in the
+// background without importing anything.
 const DeviceImportFormatTrustAndGo = "microchip_trust_and_go"
 
 // MaxDeviceImportBytes is the largest manifest NervesHub accepts: its
@@ -55,20 +55,28 @@ const MaxDeviceImportBytes = 8_000_000
 // mirrors how NervesHub reads the entry (NervesHub.Devices.BulkImport), so a
 // row without an Error is one the server would try to create.
 type ImportRow struct {
-	// Row is the entry's 1-based position in the manifest.
+	// Row is the entry's 1-based position in the manifest; in a CSV, the
+	// first row after the header is 1.
 	Row int `json:"row"`
-	// Identifier is the device identifier, from the entry's header.uniqueId.
+	// Identifier is the device identifier, from a Trust&Go entry's
+	// header.uniqueId or a CSV row's identifier.
 	Identifier string `json:"identifier,omitempty"`
-	// Certificate is the device certificate the entry carries, when it
-	// could be read.
+	// Certificate is the device certificate a Trust&Go entry carries, when
+	// it could be read.
 	Certificate *ImportCertificate `json:"certificate,omitempty"`
+	// Description, Tags and Certificates are what a CSV row sets on its
+	// device. Certificates holds those read before any problem with them.
+	Description  string              `json:"description,omitempty"`
+	Tags         []string            `json:"tags,omitempty"`
+	Certificates []ImportCertificate `json:"certificates,omitempty"`
 	// Error says why the server would not create this device, or would
 	// abandon the whole import because of it. Empty for a good row.
 	Error string `json:"error,omitempty"`
 }
 
-// ImportCertificate describes the device certificate found in a manifest
-// entry.
+// ImportCertificate describes a device certificate found in a manifest
+// entry. A certificate a CSV export wrote as JSON, because NervesHub never
+// stored its DER, has only a Serial and NotAfter.
 type ImportCertificate struct {
 	// Serial is the certificate serial as a decimal string, as the API
 	// reports serials elsewhere.
@@ -83,12 +91,29 @@ type ImportCertificate struct {
 	PublicKeyFingerprint string `json:"public_key_fingerprint"`
 }
 
+// certificates returns every certificate the row carries.
+func (r *ImportRow) certificates() []ImportCertificate {
+	if r.Certificate != nil {
+		return append([]ImportCertificate{*r.Certificate}, r.Certificates...)
+	}
+	return r.Certificates
+}
+
 // ImportManifest is a parsed device import manifest: the bytes to send and
 // what each entry holds.
 type ImportManifest struct {
+	// Format is DeviceImportFormatTrustAndGo or DeviceImportFormatCSV.
 	Format string
 	Raw    []byte
 	Rows   []ImportRow
+}
+
+// contentType is the Content-Type the manifest is sent with.
+func (m *ImportManifest) contentType() string {
+	if m.Format == DeviceImportFormatCSV {
+		return "text/csv"
+	}
+	return "application/json"
 }
 
 // Invalid returns the rows that have an error.
@@ -253,7 +278,8 @@ func parseTrustAndGoEntry(n int, raw json.RawMessage) (row ImportRow) {
 
 // markDuplicates flags rows that repeat an earlier row's identifier,
 // certificate or public key. The server creates the first and refuses the
-// rest.
+// rest. A certificate without a fingerprint, which a CSV export writes as
+// JSON, is matched by nothing but its row.
 func markDuplicates(rows []ImportRow) {
 	ids := map[string]int{}
 	fps := map[string]int{}
@@ -263,23 +289,40 @@ func markDuplicates(rows []ImportRow) {
 		if r.Error != "" {
 			continue
 		}
-		c := r.Certificate
 		if first, ok := ids[r.Identifier]; ok {
 			r.Error = fmt.Sprintf("identifier %s is already used by row %d", r.Identifier, first)
 			continue
 		}
-		if first, ok := fps[c.Fingerprint]; ok {
-			r.Error = fmt.Sprintf("the certificate is already used by row %d", first)
-			continue
-		}
-		if first, ok := pks[c.PublicKeyFingerprint]; ok {
-			r.Error = fmt.Sprintf("the certificate's public key is already used by row %d", first)
+		certs := r.certificates()
+		if dup := firstDuplicate(certs, fps, pks); dup != "" {
+			r.Error = dup
 			continue
 		}
 		ids[r.Identifier] = r.Row
-		fps[c.Fingerprint] = r.Row
-		pks[c.PublicKeyFingerprint] = r.Row
+		for _, c := range certs {
+			if c.Fingerprint != "" {
+				fps[c.Fingerprint] = r.Row
+				pks[c.PublicKeyFingerprint] = r.Row
+			}
+		}
 	}
+}
+
+// firstDuplicate says which earlier row already has one of certs or its
+// public key, or returns "" when none does.
+func firstDuplicate(certs []ImportCertificate, fps, pks map[string]int) string {
+	for _, c := range certs {
+		if c.Fingerprint == "" {
+			continue
+		}
+		if first, ok := fps[c.Fingerprint]; ok {
+			return fmt.Sprintf("the certificate is already used by row %d", first)
+		}
+		if first, ok := pks[c.PublicKeyFingerprint]; ok {
+			return fmt.Sprintf("the certificate's public key is already used by row %d", first)
+		}
+	}
+	return ""
 }
 
 // CertificateFingerprint returns the SHA-1 of der in uppercase hex, as
@@ -343,13 +386,18 @@ func ValidateImportTags(tags []string) error {
 
 // ImportDevices sends a device import manifest via
 // POST /orgs/{org}/products/{product}/devices/import. The body is the
-// manifest as it is, with its format in a "format" header and any tags for
-// the new devices, comma-separated, in a "tags" header.
+// manifest as it is, as JSON for a Trust&Go manifest or text/csv for a CSV,
+// with its format in a "format" header and any tags for the new devices,
+// comma-separated, in a "tags" header. A CSV row's own tags are kept, and
+// these are added to them.
 //
 // The server answers 201 with an empty body once it has queued the import,
 // not 204 as its OpenAPI spec says, and it never reports per-device results:
 // it creates the devices in the background and posts a notification on the
 // product with how many it created and how many failed.
+//
+// NervesHub v2.5.4 and earlier answer a CSV import with 201 too, then drop
+// it in the background, so check SupportsDeviceExport before sending one.
 func (c *Client) ImportDevices(ctx context.Context, org, product string, m *ImportManifest, tags []string) error {
 	if org == "" {
 		return errors.New("api: org is required to import devices")
@@ -378,7 +426,7 @@ func (c *Client) ImportDevices(ctx context.Context, org, product string, m *Impo
 		return fmt.Errorf("api: building request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", m.contentType())
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Format", m.Format)
 	if len(tags) > 0 {

@@ -186,6 +186,29 @@ variable — see [Configuration](#configuration)):
   # Low battery on devices that would accept an update
   nh device list --query 'metric:battery_soc < 20 and updates = "enabled"'
   ```
+- `export` — write a product's devices as CSV, one row per device with its
+  identifier, description, tags, product and org; `--include-certificates`
+  adds a certificates column with each device's certificates as PEM. The
+  CSV goes to standard output, or to a file with `-f`/`--file` (written
+  whole or not at all). `--filter`, `--query` and `--sort` work as for
+  `list`, and every matching device is exported, without pages. Needs a
+  NervesHub release newer than v2.5.4.
+
+  The file is what `import` takes back, so a product's devices can be copied
+  to another NervesHub instance with their descriptions, tags and
+  certificates:
+
+  ```sh
+  nh device export --include-certificates > devices.csv
+  nh config load other-instance        # or --uri/--token for the other instance
+  nh device import devices.csv --product thermostat
+  ```
+
+  A device identifier is unique across a whole instance, deleted devices
+  included, and a certificate belongs to one device, so importing into the
+  instance the devices are still on creates none of them; use `move` to move
+  devices between products. Certificates hold no private keys, and a
+  device's own shared secrets are not exported
 - `show <identifier>` — show details for a device
 - `create <identifier>`, `update <identifier>` — set `--description`, `--tag`
   (repeatable), `--update-mode off|automatic|device_managed`,
@@ -195,12 +218,17 @@ variable — see [Configuration](#configuration)):
   `create --shared-secret` also creates the device's own shared secret in the
   same transaction and prints it; the secret is shown only once
 - `delete <identifier>`
-- `import <manifest.json>` — create devices, with their certificates, from a
-  Microchip Trust&Go manifest (`-` reads standard input; `--tag`, repeatable).
-  nh checks every entry first and sends nothing if any has a problem;
-  `--dry-run` only checks, offline. NervesHub creates the devices in the
-  background and reports how many it created on the product's notifications
-  page
+- `import <file>` — create devices in bulk from the CSV `export` writes
+  (with their descriptions, tags and any certificates; the product and org
+  columns are ignored) or from a Microchip Trust&Go manifest (with their
+  certificates). The format is read from the file (a `.csv` file, or one that
+  doesn't start with JSON, is CSV); `--format csv|microchip_trust_and_go`
+  names it instead. `-` reads standard input; `--tag` (repeatable) adds tags
+  to every device. nh checks every entry first and sends nothing if any has
+  a problem; `--dry-run` only checks, offline. NervesHub creates the devices
+  in the background and reports how many it created on the product's
+  notifications page. Importing a CSV needs a NervesHub release newer than
+  v2.5.4, which nh checks before sending
 - `upgrade <identifier> <firmware-uuid>` — upgrade a device to a firmware
 - `move <identifier>` — move a device to another product
 - `reboot <identifier>`, `reconnect <identifier>`
