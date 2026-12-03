@@ -157,31 +157,37 @@ func (c *Client) ListDevices(ctx context.Context, org, product string, opts List
 	if opts.PageSize > 0 {
 		query.Set("pagination[page_size]", strconv.Itoa(opts.PageSize))
 	}
-
-	// TODO: confirm the sort param names against the API codebase (assuming
-	// top-level sort/sort_direction).
-	if opts.Sort != "" {
-		query.Set("sort", opts.Sort)
-		if opts.SortDirection != "" {
-			query.Set("sort_direction", opts.SortDirection)
-		}
-	}
-
-	// Filters are nested under a "filters" map, matching the pagination
-	// convention: filters[key]=value.
-	for key, value := range opts.Filters {
-		query.Set("filters["+key+"]", value)
-	}
-	if opts.Query != "" {
-		query.Set("filters[advanced_query]", opts.Query)
-	}
+	setDeviceQuery(query, opts.Sort, opts.SortDirection, opts.Query, opts.Filters)
 
 	var result DeviceList
-	path := "/orgs/" + url.PathEscape(org) + "/products/" + url.PathEscape(product) + "/devices"
-	if err := c.Get(ctx, path, query, &result); err != nil {
+	if err := c.Get(ctx, devicesPath(org, product), query, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
+}
+
+// setDeviceQuery adds the sort, filters and advanced query that the device
+// list and the device export both take, as the server reads them
+// (NervesHubWeb.API.DeviceController): top-level sort and sort_direction, and
+// filters nested in Phoenix's bracket notation, filters[key]=value. query
+// takes precedence over an advanced_query key in filters.
+func setDeviceQuery(q url.Values, sort, sortDirection, query string, filters map[string]string) {
+	if sort != "" {
+		q.Set("sort", sort)
+		if sortDirection != "" {
+			q.Set("sort_direction", sortDirection)
+		}
+	}
+	for key, value := range filters {
+		q.Set("filters["+key+"]", value)
+	}
+	if query != "" {
+		q.Set("filters[advanced_query]", query)
+	}
+}
+
+func devicesPath(org, product string) string {
+	return "/orgs/" + url.PathEscape(org) + "/products/" + url.PathEscape(product) + "/devices"
 }
 
 // AdvancedQueryProbe is the query SupportsAdvancedQuery sends. It names a
