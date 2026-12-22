@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/csv"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -134,6 +135,27 @@ func TestParseDeviceCSVFileErrors(t *testing.T) {
 	big := make([]byte, MaxDeviceImportCSVBytes+1)
 	if _, err := ParseDeviceCSV(big); err == nil || !strings.Contains(err.Error(), "split it into smaller files") {
 		t.Errorf("too large: %v", err)
+	}
+}
+
+// The server's limit counts devices, not the header or a spreadsheet's empty
+// rows.
+func TestParseDeviceCSVMaxEntries(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("identifier,tags\n")
+	for i := range MaxDeviceImportEntries {
+		fmt.Fprintf(&b, "SN%d,lab\n", i)
+	}
+	b.WriteString(",\n")
+	m, err := ParseDeviceCSV([]byte(b.String()))
+	if err != nil || len(m.Rows) != MaxDeviceImportEntries || len(m.Invalid()) != 0 {
+		t.Fatalf("a file at the limit should be fine, got %v", err)
+	}
+
+	b.WriteString("one-more,lab\nand-another,lab\n")
+	_, err = ParseDeviceCSV([]byte(b.String()))
+	if err == nil || !strings.Contains(err.Error(), "has 10002 devices, and NervesHub accepts at most 10000 in one import") {
+		t.Errorf("want an error with the count, got %v", err)
 	}
 }
 

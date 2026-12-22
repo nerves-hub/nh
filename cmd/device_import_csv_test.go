@@ -226,7 +226,7 @@ func TestDeviceImportCSVOldServer(t *testing.T) {
 
 	out, err := execCmd(t, "", "device", "import", path,
 		"--org", "acme", "--product", "thermostat", "--uri", srv.URL, "--token", "tok")
-	if err == nil || !strings.Contains(err.Error(), "doesn't import the CSV nh device export writes (it needs a release newer than v2.5.4): nothing was sent") {
+	if err == nil || !strings.Contains(err.Error(), "doesn't import the CSV nh device export writes (it needs a release newer than v2.6.1): nothing was sent") {
 		t.Errorf("want an unsupported server error, got %v", err)
 	}
 	if imported || strings.Contains(out, "Queued") {

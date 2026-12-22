@@ -171,7 +171,7 @@ func TestDeviceExportServerErrors(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"data":{"name":"thermostat"}}`))
-		}, "doesn't support device export (it needs a release newer than v2.5.4)"},
+		}, "doesn't support device export (it needs a release newer than v2.6.1)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

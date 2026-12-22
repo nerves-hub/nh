@@ -66,6 +66,9 @@ unless every entry is good, since older NervesHub servers accept a file
 they can't read and then drop it without saying so. --dry-run does the check
 and stops; it needs no login, org or product.
 
+A file can hold at most 10,000 devices, the most NervesHub takes in one
+import. Split a bigger one; each part of a CSV needs the header row.
+
 NervesHub creates the devices in the background, so it never says which
 devices it created. Once the import finishes it posts a notification on the
 product (Notifications in the web UI) with how many devices it created and
@@ -76,7 +79,7 @@ signer CA belongs to another org.
 
 --tag puts the same tags on every new device, alongside a CSV row's own
 tags. The devices are created with the product's default for managed
-updates. Importing a CSV needs a NervesHub release newer than v2.5.4: nh
+updates. Importing a CSV needs a NervesHub release newer than v2.6.1: nh
 checks the server before sending one.`,
 	Example: `  # Check a file without sending it
   nh device import devices.csv --dry-run
@@ -102,7 +105,7 @@ func init() {
 
 // errCSVImportUnsupported is returned when the server can't import the CSV
 // that nh device export writes.
-var errCSVImportUnsupported = errors.New("this NervesHub server doesn't import the CSV nh device export writes (it needs a release newer than v2.5.4): nothing was sent")
+var errCSVImportUnsupported = errors.New("this NervesHub server doesn't import the CSV nh device export writes (it needs a release newer than v2.6.1): nothing was sent")
 
 // deviceImportResult is the -o json shape of `nh device import`.
 type deviceImportResult struct {
@@ -194,8 +197,9 @@ func runDeviceImport(cmd *cobra.Command, args []string) error {
 }
 
 // sendDeviceImport sends the manifest. NervesHub v2.5.4 and earlier answer a
-// CSV with 201 and then drop it, so nh asks the server first whether it has
-// the export the CSV comes from, which shipped with the CSV import.
+// CSV with 201 and then drop it, and v2.6.0 and v2.6.1 refuse it, so nh asks
+// the server first whether it has the export the CSV comes from, which shipped
+// with the CSV import.
 func sendDeviceImport(cmd *cobra.Command, client *api.Client, org, product string, m *api.ImportManifest, tags []string) error {
 	if m.Format == api.DeviceImportFormatCSV {
 		supported, err := client.SupportsDeviceExport(cmd.Context(), org, product)

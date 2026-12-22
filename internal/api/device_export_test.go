@@ -108,7 +108,7 @@ func TestExportDevicesErrors(t *testing.T) {
 		}
 	})
 
-	// v2.5.4 and earlier route the path to the device named "export".
+	// v2.6.1 and earlier route the path to the device named "export".
 	t.Run("old server, no such device", func(t *testing.T) {
 		srv := exportServer(t, http.StatusOK, notFound)
 		err := newTestClient(t, srv).ExportDevices(ctx, "acme", "p", ExportDevicesOptions{}, &bytes.Buffer{}, nil)

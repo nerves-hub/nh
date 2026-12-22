@@ -61,7 +61,8 @@ var utf8BOM = []byte("\xef\xbb\xbf")
 // ParseDeviceCSV reads a device CSV, the format ExportDevices writes, and
 // checks every row the way NervesHub reads it. It returns an error when the
 // file as a whole can't be imported: it isn't CSV, its header lacks an
-// identifier column or has one the import doesn't take, or it has no rows.
+// identifier column or has one the import doesn't take, or it has no rows or
+// more than MaxDeviceImportEntries.
 // Problems with single rows are reported on their rows, numbered from 1 for
 // the first row after the header.
 //
@@ -92,6 +93,7 @@ func ParseDeviceCSV(data []byte) (*ImportManifest, error) {
 	}
 
 	m := &ImportManifest{Format: DeviceImportFormatCSV, Raw: data}
+	devices := 0
 	for {
 		record, err := r.Read()
 		if errors.Is(err, io.EOF) {
@@ -105,7 +107,14 @@ func ParseDeviceCSV(data []byte) (*ImportManifest, error) {
 		if blankRecord(record) {
 			continue
 		}
-		m.Rows = append(m.Rows, parseDeviceCSVRow(len(m.Rows)+1, header, columns, record))
+		// Past the limit the rows are only counted, for the message below.
+		if devices++; devices <= MaxDeviceImportEntries {
+			m.Rows = append(m.Rows, parseDeviceCSVRow(devices, header, columns, record))
+		}
+	}
+	if devices > MaxDeviceImportEntries {
+		return nil, fmt.Errorf("the file has %d devices, and NervesHub accepts at most %d in one import: split it into smaller files, each with the header row",
+			devices, MaxDeviceImportEntries)
 	}
 	if len(m.Rows) == 0 {
 		return nil, errors.New("the file has a header row but no devices")

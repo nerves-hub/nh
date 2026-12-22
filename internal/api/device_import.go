@@ -41,15 +41,22 @@ import (
 
 // DeviceImportFormatTrustAndGo is a Microchip Trust&Go manifest, the format
 // POST .../devices/import reads when the request doesn't name one in its
-// "format" header. DeviceImportFormatCSV is the other. NervesHub v2.5.4 and
-// earlier know only this one, and accept any other value only to fail in the
-// background without importing anything.
+// "format" header. DeviceImportFormatCSV is the other. NervesHub v2.6.1 and
+// earlier know only this one: v2.6.0 and v2.6.1 refuse any other value, and
+// older ones accept it only to fail in the background without importing
+// anything.
 const DeviceImportFormatTrustAndGo = "microchip_trust_and_go"
 
 // MaxDeviceImportBytes is the largest manifest NervesHub accepts: its
 // Plug.Parsers JSON parser keeps the default 8,000,000-byte body limit and
 // answers anything bigger with 413.
 const MaxDeviceImportBytes = 8_000_000
+
+// MaxDeviceImportEntries is the most devices NervesHub takes in one import,
+// in either format (NervesHub.Devices.BulkImport.max_entries/0). It answers
+// a file with more with 422. Releases up to v2.6.1 have no such limit, but a
+// Trust&Go manifest that fits in MaxDeviceImportBytes rarely gets near it.
+const MaxDeviceImportEntries = 10_000
 
 // ImportRow is what nh found in one entry of a device import manifest. It
 // mirrors how NervesHub reads the entry (NervesHub.Devices.BulkImport), so a
@@ -156,6 +163,10 @@ func ParseTrustAndGoManifest(data []byte) (*ImportManifest, error) {
 	}
 	if len(entries) == 0 {
 		return nil, errors.New("the manifest has no entries")
+	}
+	if len(entries) > MaxDeviceImportEntries {
+		return nil, fmt.Errorf("the manifest has %d entries, and NervesHub accepts at most %d in one import: split it into smaller files",
+			len(entries), MaxDeviceImportEntries)
 	}
 
 	m := &ImportManifest{Format: DeviceImportFormatTrustAndGo, Raw: data, Rows: make([]ImportRow, len(entries))}

@@ -52,6 +52,10 @@ product you import into; the product and org columns are ignored. A
 certificate holds no private key, and a device's own shared secrets are not
 exported, so create new ones for devices that connect with them.
 
+An import takes at most 10,000 devices from one file. To copy more, export
+them in parts with --filter, or split the file and repeat the header row in
+each part.
+
 A device identifier is unique across a whole NervesHub instance, deleted
 devices included, and a certificate belongs to one device, so an import
 only creates devices the instance doesn't already have. Import into another
@@ -67,7 +71,7 @@ and the query language. Every device that matches is exported, without
 pages. Deleted devices are left out unless --filter display_deleted:include
 or display_deleted:only asks for them.
 
-Needs a NervesHub release newer than v2.5.4.`,
+Needs a NervesHub release newer than v2.6.1.`,
 	Example: `  # Export every device in the product
   nh device export --file devices.csv
 

@@ -193,7 +193,7 @@ variable — see [Configuration](#configuration)):
   CSV goes to standard output, or to a file with `-f`/`--file` (written
   whole or not at all). `--filter`, `--query` and `--sort` work as for
   `list`, and every matching device is exported, without pages. Needs a
-  NervesHub release newer than v2.5.4.
+  NervesHub release newer than v2.6.1.
 
   The file is what `import` takes back, so a product's devices can be copied
   to another NervesHub instance with their descriptions, tags and
@@ -204,6 +204,10 @@ variable — see [Configuration](#configuration)):
   nh config load other-instance        # or --uri/--token for the other instance
   nh device import devices.csv --product thermostat
   ```
+
+  NervesHub imports at most 10,000 devices from one file. To copy more,
+  export them in parts with `--filter`, or split the file and repeat the
+  header row in each part.
 
   A device identifier is unique across a whole instance, deleted devices
   included, and a certificate belongs to one device, so importing into the
@@ -226,10 +230,11 @@ variable — see [Configuration](#configuration)):
   doesn't start with JSON, is CSV); `--format csv|microchip_trust_and_go`
   names it instead. `-` reads standard input; `--tag` (repeatable) adds tags
   to every device. nh checks every entry first and sends nothing if any has
-  a problem; `--dry-run` only checks, offline. NervesHub creates the devices
+  a problem, or if there are more than 10,000, the most NervesHub takes in
+  one file; `--dry-run` only checks, offline. NervesHub creates the devices
   in the background and reports how many it created on the product's
   notifications page. Importing a CSV needs a NervesHub release newer than
-  v2.5.4, which nh checks before sending
+  v2.6.1, which nh checks before sending
 - `upgrade <identifier> <firmware-uuid>` — upgrade a device to a firmware
 - `move <identifier>` — move a device to another product
 - `reboot <identifier>`, `reconnect <identifier>`

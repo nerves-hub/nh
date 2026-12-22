@@ -33,11 +33,11 @@ import (
 )
 
 // ErrDeviceExportUnsupported is returned when the server has no device
-// export endpoint. NervesHub v2.5.4 and earlier route
+// export endpoint. NervesHub v2.6.1 and earlier route
 // GET .../devices/export to the device named "export" instead, answering 404
 // (or that device's JSON, if there is one). The CSV import shipped with the
 // export, so such a server can't import the export either.
-var ErrDeviceExportUnsupported = errors.New("this NervesHub server doesn't support device export (it needs a release newer than v2.5.4)")
+var ErrDeviceExportUnsupported = errors.New("this NervesHub server doesn't support device export (it needs a release newer than v2.6.1)")
 
 // deviceExportAccept is the Accept header an export request sends. JSON is
 // offered too: NervesHub answers it with JSON errors, and a server without
