@@ -89,10 +89,12 @@ var ErrReleasesUnsupported = errors.New("this NervesHub server doesn't support d
 var ConnectingCodeModes = []string{"first", "last", "override"}
 
 // ReleaseInput is a new release. Firmware is required. A release has no
-// archive unless Archive is set, whatever the previous release had.
+// archive or component artifacts but the ones set here, whatever the previous
+// release had.
 type ReleaseInput struct {
-	Firmware           string // firmware UUID
-	Archive            string // archive UUID
+	Firmware           string   // firmware UUID
+	Archive            string   // archive UUID
+	ComponentArtifacts []string // component artifact UUIDs
 	Required           *bool
 	Description        string
 	Notes              string
@@ -160,8 +162,8 @@ func (c *Client) GetDeploymentRelease(ctx context.Context, org, product, name st
 
 // CreateDeploymentRelease creates a release, which becomes the group's current
 // one, via POST /orgs/{org}/products/{product}/deployments/{name}/releases.
-// The server refuses one with the same firmware and archive as the current
-// release.
+// The server refuses one with the same firmware, archive and component
+// artifacts as the current release.
 func (c *Client) CreateDeploymentRelease(ctx context.Context, org, product, name string, in ReleaseInput) (*DeploymentRelease, error) {
 	if err := checkReleaseScope(org, product, name); err != nil {
 		return nil, err
@@ -176,6 +178,7 @@ func (c *Client) CreateDeploymentRelease(ctx context.Context, org, product, name
 	r, err := c.postRelease(ctx, org, product, name, releaseCreateBody{
 		Firmware:           in.Firmware,
 		Archive:            in.Archive,
+		ComponentArtifacts: in.ComponentArtifacts,
 		Required:           in.Required,
 		Description:        in.Description,
 		Notes:              in.Notes,

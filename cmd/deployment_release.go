@@ -167,6 +167,7 @@ func printRelease(w io.Writer, r *api.DeploymentRelease) error {
 	fmt.Fprintf(tw, "Platform:\t%s\n", orDash(r.Firmware.Platform))
 	fmt.Fprintf(tw, "Architecture:\t%s\n", orDash(r.Firmware.Architecture))
 	fmt.Fprintf(tw, "Archive:\t%s\n", orDash(r.ArchiveUUID))
+	writeMultiline(tw, "Component artifacts:", releaseArtifactLines(r.ComponentArtifacts))
 	fmt.Fprintf(tw, "Required:\t%s\n", yesNo(r.Required))
 	fmt.Fprintf(tw, "Delta status:\t%s\n", orDash(r.DeltaStatus))
 	fmt.Fprintf(tw, "Created by:\t%s\n", releaseAuthorLabel(r.CreatedBy))
@@ -177,6 +178,20 @@ func printRelease(w io.Writer, r *api.DeploymentRelease) error {
 	fmt.Fprintf(tw, "Connecting code mode:\t%s\n", orDash(r.ConnectingCodeMode))
 	writeMultiline(tw, "Connecting code:", r.ConnectingCode)
 	return tw.Flush()
+}
+
+// releaseArtifactLines describes the component artifacts a release carries,
+// one a line: the model, the key and version it gets, and the artifact's UUID.
+func releaseArtifactLines(artifacts []api.ReleaseComponentArtifact) string {
+	lines := make([]string, len(artifacts))
+	for i, a := range artifacts {
+		version := shortDigest(a.Version)
+		if a.Label != "" {
+			version = a.Label + " (" + version + ")"
+		}
+		lines[i] = fmt.Sprintf("%s %s/%s %s %s [%s]", a.Namespace, a.Vendor, a.Model, a.Key, version, a.UUID)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // writeMultiline writes free text as a labelled row per line, so a newline
@@ -215,17 +230,22 @@ var deploymentReleaseCreateCmd = &cobra.Command{
 release, and devices in the group are updated to it.
 
 --firmware is required. The release has no archive unless you pass --archive,
-and no component artifacts, whatever the previous release had. To keep the
-current release's component artifacts, use "nh deployment update --firmware"
-instead. --required makes devices install it on the way to any later release.
+and no component artifacts unless you pass --component-artifact, whatever the
+previous release had. To keep the current release's component artifacts, use
+"nh deployment update --firmware" instead. --required makes devices install it on the way to any later release.
 
 --connecting-code (or --connecting-code-file, - for stdin) is Elixir the
 device runs when it connects while this is its release. --connecting-code-mode
 says where it runs relative to the group's connecting code: first, last (the
 server's default) or override.
 
-The server refuses a release with the same firmware and archive as the
-current one. To change whether a release is required or its connecting code,
+--component-artifact is the UUID of an update for the components attached to
+devices, from "nh component-artifact list". Repeat it to carry several: at most
+one for each version key of a component model. It needs NervesHub v2.6.0 or
+later.
+
+The server refuses a release with the same firmware, archive and component
+artifacts as the current one. To change whether a release is required or its connecting code,
 use "nh deployment release update".`,
 	Args: exactlyOneArg(
 		"deployment group name missing",
@@ -255,6 +275,7 @@ func init() {
 	f := deploymentReleaseCreateCmd.Flags()
 	f.String("firmware", "", "firmware UUID for the release (required)")
 	f.String("archive", "", "archive UUID for the release")
+	f.StringArray("component-artifact", nil, "component artifact UUID for the release to carry; repeatable")
 	f.Bool("required", false, "mark the release required")
 	f.String("description", "", "short description of the release")
 	f.String("notes", "", "notes about the release")
@@ -341,6 +362,10 @@ func runDeploymentReleaseCreate(cmd *cobra.Command, args []string) error {
 	}
 	if flags.Changed("archive") && in.Archive == "" {
 		return errors.New("--archive cannot be empty")
+	}
+	in.ComponentArtifacts, _ = flags.GetStringArray("component-artifact")
+	if slices.Contains(in.ComponentArtifacts, "") {
+		return errors.New("--component-artifact cannot be empty")
 	}
 	if flags.Changed("required") {
 		v, _ := flags.GetBool("required")

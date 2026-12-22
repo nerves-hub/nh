@@ -303,6 +303,23 @@ release can deliver to devices)
   SemVer), sign it (via `fwup`), and upload it (`--key`, `--key-file`,
   `--password`, `--skip-signing`). The API has no archive delete
 
+**`nh component-artifact`** — manage updates for the components attached to
+devices, such as a Zigbee sensor or a container, which a release can carry
+(needs NervesHub v2.6.0 or later)
+- `list` — the product's component artifacts by component model, with the UUID a
+  release names each by. Files are uploaded in the web interface; the API has no
+  endpoint for it
+- `add-image <image>` — add a container image version from its index, for a
+  private image NervesHub can't read from its registry (needs a release newer
+  than v2.6.1). `--index <path>` (`-` for stdin) is the index exactly as the
+  registry serves it; `--digest` (or `<image>@sha256:...`) refuses an index that
+  doesn't match; `--label` defaults to the image's tag, and `--notes` adds notes:
+
+  ```sh
+  docker buildx imagetools inspect ghcr.io/acme/web:1.4.0 --raw |
+    nh component-artifact add-image ghcr.io/acme/web:1.4.0 --index -
+  ```
+
 **`nh deployment`** — manage deployment groups
 - `list`, `show <name>`, `delete <name>`
 - `create <name>` — `--firmware <uuid>` (required), `--state on|off`,
@@ -324,15 +341,16 @@ release can deliver to devices)
 - `release list <group>` — the group's releases, newest first: number, current
   marker (`*`), firmware version and UUID, archive, required, delta status,
   who created it and when
-- `release show <group> <number>` — one release, including its description,
-  notes and connecting code
+- `release show <group> <number>` — one release, including its component
+  artifacts, description, notes and connecting code
 - `release create <group>` — `--firmware <uuid>` (required), `--archive`,
-  `--required`, `--description`, `--notes`, `--connecting-code` or
+  `--component-artifact <uuid>` (repeatable), `--required`, `--description`, `--notes`, `--connecting-code` or
   `--connecting-code-file <path>` (`-` for stdin), and
   `--connecting-code-mode first|last|override` (where the release's code runs
   relative to the group's; the server defaults to `last`). The new release
-  becomes the current one and has no archive unless `--archive` is given. It has
-  no component artifacts either; `nh deployment update --firmware` keeps them
+  becomes the current one and has no archive unless `--archive` is given, and
+  no component artifacts but the ones `--component-artifact` names;
+  `nh deployment update --firmware` keeps the current release's
 - `release update <group> <number>` — `--required` or `--required=false`,
   `--connecting-code`, `--connecting-code-file` or `--clear-connecting-code`,
   and `--connecting-code-mode`. A release's firmware, archive, description and
