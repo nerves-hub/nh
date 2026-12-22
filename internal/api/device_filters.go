@@ -36,11 +36,10 @@ import (
 // NervesHub.Devices.DeviceFiltering (lib/nerves_hub/devices/device_filtering.ex
 // in nerves_hub_web).
 //
-// The server is unforgiving here. A filter key it doesn't know is dropped by
-// a catch-all clause, so the list silently comes back unfiltered, and a key or
-// sort field that isn't already an atom on the server is a 500, because the
-// API controller converts both with String.to_existing_atom/1. Checking them
-// here turns both into an error that says what would work.
+// NervesHub v2.6.0 and later refuse a filter or sort they can't use with a
+// 422. Older servers drop a filter key they don't know, so the list silently
+// comes back unfiltered, or fail with a 500. Checking them here turns all of
+// that into an error that says what would work, before anything is sent.
 
 // deviceFilter describes one filter key the API applies.
 type deviceFilter struct {
@@ -69,19 +68,22 @@ var deviceFilters = map[string]deviceFilter{
 	"display_deleted":            {values: []string{"exclude", "include", "only"}},
 	"firmware_validation_status": {multi: true, values: []string{"validated", "not_validated", "unknown"}},
 	"firmware_version":           {multi: true},
-	// The API treats any value as true, so only "true" is accepted here.
-	"has_no_tags":      {values: []string{"true"}},
-	"health_status":    {multi: true, values: []string{"healthy", "warning", "unhealthy", "unknown"}},
-	"identifier":       {},
-	"metrics_key":      {},
-	"metrics_operator": {values: []string{"gt", "lt"}},
-	"metrics_value":    {check: checkMetricValue},
-	"platform":         {},
-	"reason":           {values: []string{"unhealthy", "failing", "not_seen"}},
-	"search":           {},
-	"signer_ca":        {},
-	"state":            {values: []string{"attention", "online", "updating", "offline"}},
-	"tags":             {check: checkTags},
+	"has_no_tags":                {values: []string{"true", "false"}},
+	"health_status":              {multi: true, values: []string{"healthy", "warning", "unhealthy", "unknown"}},
+	"identifier":                 {},
+	"metrics_key":                {},
+	"metrics_operator":           {values: []string{"gt", "lt"}},
+	"metrics_value":              {check: checkMetricValue},
+	"only_updating":              {values: []string{"true", "false"}},
+	"platform":                   {},
+	// Servers after v2.6.1 take "anomaly" and "peers" but no longer
+	// "not_seen"; v2.6.1 and v2.6.0 are the other way around. Each refuses
+	// the ones it doesn't have with a 422 that lists its own.
+	"reason":    {values: []string{"unhealthy", "failing", "anomaly", "peers", "not_seen"}},
+	"search":    {},
+	"signer_ca": {},
+	"state":     {values: []string{"attention", "online", "updating", "offline"}},
+	"tags":      {check: checkTags},
 	"updates": {multi: true, values: []string{
 		"enabled", "disabled", "updating", "automatic", "device-managed",
 		"penalty-box", "failed-updates",
@@ -114,7 +116,9 @@ func ValidateDeviceSort(field string) error {
 // PrepareDeviceFilters checks filters against the keys and values the device
 // list applies, and returns them ready to send. The metric filter only takes
 // effect when its key, operator and value are all present, so a missing
-// operator is filled in with the server's default, "gt".
+// operator is filled in with the server's default, "gt". A true-or-false
+// filter set to false is the same as leaving it out, and is left out: servers
+// before v2.6.0 take any value of has_no_tags as true.
 func PrepareDeviceFilters(filters map[string]string) (map[string]string, error) {
 	if len(filters) == 0 {
 		return filters, nil
@@ -138,6 +142,11 @@ func PrepareDeviceFilters(filters map[string]string) (map[string]string, error) 
 	}
 
 	out := maps.Clone(filters)
+	for _, key := range []string{"has_no_tags", "only_updating"} {
+		if out[key] == "false" {
+			delete(out, key)
+		}
+	}
 	if hasKey && !hasOperator {
 		out["metrics_operator"] = "gt"
 	}
@@ -184,12 +193,17 @@ func unknownFilterError(key string) error {
 	if _, ok := deviceFilters[key+"s"]; ok {
 		msg += fmt.Sprintf(" (did you mean %q?)", key+"s")
 	}
-	return fmt.Errorf("%s: the server ignores keys it doesn't know; use one of %s", msg, strings.Join(DeviceFilterKeys(), ", "))
+	return fmt.Errorf("%s: use one of %s", msg, strings.Join(DeviceFilterKeys(), ", "))
 }
 
+// checkDeploymentID accepts a deployment group's ID, or -1 for devices in no
+// group.
 func checkDeploymentID(value string) error {
+	if value == "-1" {
+		return nil
+	}
 	if id, err := strconv.ParseUint(value, 10, 63); err != nil || id == 0 {
-		return fmt.Errorf("want a deployment group's numeric ID")
+		return fmt.Errorf("want a deployment group's numeric ID, or -1 for devices in no group")
 	}
 	return nil
 }

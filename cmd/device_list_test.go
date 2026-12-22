@@ -254,9 +254,44 @@ func TestDeviceListAsleepFilter(t *testing.T) {
 	}
 }
 
-// The server drops filter keys and values it doesn't know (and a key or sort
-// field that isn't an atom on the server is a 500), so nh refuses them before
-// asking, naming what would work.
+// Filters the server takes since v2.6.0, or since the release after v2.6.1. A
+// false true-or-false filter isn't sent: older servers take has_no_tags=false
+// as true.
+func TestDeviceListNewerFilters(t *testing.T) {
+	cases := []struct{ filter, key, want string }{
+		{"reason:anomaly", "reason", "anomaly"},
+		{"reason:peers", "reason", "peers"},
+		{"reason:not_seen", "reason", "not_seen"},
+		{"deployment_id:-1", "deployment_id", "-1"},
+		{"only_updating:true", "only_updating", "true"},
+		{"only_updating:false", "only_updating", ""},
+		{"has_no_tags:true", "has_no_tags", "true"},
+		{"has_no_tags:false", "has_no_tags", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.filter, func(t *testing.T) {
+			var got url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Query()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":[]}`))
+			}))
+			defer srv.Close()
+
+			if _, err := execCmd(t, "", "device", "list", "--org", "acme", "--product", "thermostat",
+				"--filter", tc.filter, "--uri", srv.URL, "--token", "tok"); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			key := "filters[" + tc.key + "]"
+			if got.Get(key) != tc.want || got.Has(key) != (tc.want != "") {
+				t.Errorf("query = %v, want %s=%q", got, key, tc.want)
+			}
+		})
+	}
+}
+
+// Older servers drop filter keys and values they don't know, or answer 500,
+// so nh refuses them before asking, naming what would work.
 func TestDeviceListRejectsUnknownFilterAndSort(t *testing.T) {
 	cases := []struct {
 		name string
@@ -268,6 +303,8 @@ func TestDeviceListRejectsUnknownFilterAndSort(t *testing.T) {
 		{"state value", []string{"--filter", "state:onlin"}, []string{`"onlin"`, "attention, online, updating, offline"}},
 		{"multi value", []string{"--filter", "connection:connected,nope"}, []string{`"nope"`, "comma-separated"}},
 		{"deployment id", []string{"--filter", "deployment_id:prod"}, []string{"numeric ID"}},
+		{"negative deployment id", []string{"--filter", "deployment_id:-2"}, []string{"-1 for devices in no group"}},
+		{"boolean", []string{"--filter", "only_updating:maybe"}, []string{`"maybe"`, "true, false"}},
 		{"metric without value", []string{"--filter", "metrics_key:cpu_temp"}, []string{"metrics_value"}},
 		{"metric value", []string{"--filter", "metrics_key:cpu_temp", "--filter", "metrics_value:hot"}, []string{"want a number"}},
 		{"metric NaN", []string{"--filter", "metrics_key:cpu_temp", "--filter", "metrics_value:NaN"}, []string{"want a number"}},

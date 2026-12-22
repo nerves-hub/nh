@@ -442,7 +442,7 @@ func TestDeploymentUpdateRequiredNeedsRelease(t *testing.T) {
 func TestDeploymentShowExtraFields(t *testing.T) {
 	srv, _ := deploymentFake(t, `{"data":{
 		"name":"production","state":"on","is_active":true,
-		"firmware_uuid":"fw-1","archive_uuid":"ar-1","notes":"summer batch\nsecond line",
+		"firmware_uuid":"fw-1","archive_uuid":"ar-1","notes":"summer batch\nsecond line","unanswered_update_pause_minutes":15,
 		"conditions":{"tags":["a","b"],"version":"","tag_operator":"or"},
 		"current_release":{"number":2,"required":true,"firmware":{"uuid":"fw-1","version":"1.0.0"}}
 	}}`)
@@ -455,7 +455,7 @@ func TestDeploymentShowExtraFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	for _, want := range []string{"Tag operator:", "or (any tag)", "Archive:", "ar-1", "Release required:", "Notes:", "summer batch"} {
+	for _, want := range []string{"Tag operator:", "or (any tag)", "Archive:", "ar-1", "Release required:", "Unanswered update pause:", "15 min", "Notes:", "summer batch"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("detail missing %q, got:\n%s", want, out)
 		}
@@ -468,6 +468,25 @@ func TestDeploymentShowExtraFields(t *testing.T) {
 	}
 	if !strings.Contains(out, "second line") {
 		t.Errorf("notes second line missing:\n%s", out)
+	}
+}
+
+func TestDeploymentUpdateUnansweredUpdatePause(t *testing.T) {
+	srv, reqs := deploymentFake(t, `{"data":{"name":"production","unanswered_update_pause_minutes":30}}`)
+	args := []string{"deployment", "update", "production", "--org", "acme", "--product", "thermostat",
+		"--uri", srv.URL, "--token", "tok", "--unanswered-update-pause"}
+
+	if _, err := execCmd(t, "", append(args, "61")...); err == nil || !strings.Contains(err.Error(), "use 0 to 60 minutes") {
+		t.Errorf("want a range error, got %v", err)
+	}
+	if len(*reqs) != 0 {
+		t.Fatalf("no request should be sent, got %+v", *reqs)
+	}
+	if _, err := execCmd(t, "", append(args, "30")...); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if dep, _ := (*reqs)[0].body["deployment"].(map[string]any); len(dep) != 1 || dep["unanswered_update_pause_minutes"] != 30.0 {
+		t.Errorf("body: %+v", (*reqs)[0].body)
 	}
 }
 
