@@ -329,9 +329,11 @@ func TestUpdateDeploymentFallsBackToReleasePUT(t *testing.T) {
 		t.Errorf("deployment: %+v", d)
 	}
 	if len(*reqs) != 3 {
-		t.Fatalf("want POST, GET, PUT; got %+v", *reqs)
+		t.Fatalf("want release list, GET, PUT; got %+v", *reqs)
 	}
-	(*reqs)[0].release(t)
+	if r := (*reqs)[0]; r.Method != http.MethodGet || r.Path != testReleasesPath {
+		t.Errorf("should look for the release API with the list, got %s %s", r.Method, r.Path)
+	}
 	if r := (*reqs)[1]; r.Method != http.MethodGet || r.Path != testDeploymentPath {
 		t.Errorf("second request should find the group, got %s %s", r.Method, r.Path)
 	}
@@ -356,12 +358,14 @@ func TestUpdateDeploymentFallbackKeepsOrder(t *testing.T) {
 		t.Fatalf("UpdateDeployment: %v", err)
 	}
 	if len(*reqs) != 4 {
-		t.Fatalf("want settings, POST, release PUT, turn-on; got %+v", *reqs)
+		t.Fatalf("want settings, release list, release PUT, turn-on; got %+v", *reqs)
 	}
 	if got := (*reqs)[0].deployment(t); got["notes"] != "n" || got["state"] != nil {
 		t.Errorf("first request should be the settings, got %+v", got)
 	}
-	(*reqs)[1].release(t)
+	if r := (*reqs)[1]; r.Method != http.MethodGet || r.Path != testReleasesPath {
+		t.Errorf("should look for the release API with the list, got %s %s", r.Method, r.Path)
+	}
 	if got := (*reqs)[2].deployment(t); len(got) != 1 || got["firmware"] != "fw-2" {
 		t.Errorf("third request should be the release PUT, got %+v", got)
 	}
@@ -371,7 +375,7 @@ func TestUpdateDeploymentFallbackKeepsOrder(t *testing.T) {
 }
 
 // An archive on its own already reads the group for its firmware, which is
-// enough to read a 404 from the POST.
+// enough to read a 404 from the release list.
 func TestUpdateDeploymentArchiveFallback(t *testing.T) {
 	c, reqs := fakeDeploymentServer(t, oldServer(func(deploymentRequest) (int, string) {
 		return http.StatusOK, `{"data":{"name":"production","firmware_uuid":"fw-current"}}`
@@ -382,7 +386,7 @@ func TestUpdateDeploymentArchiveFallback(t *testing.T) {
 		t.Fatalf("UpdateDeployment: %v", err)
 	}
 	if len(*reqs) != 3 {
-		t.Fatalf("want GET, POST, PUT; got %+v", *reqs)
+		t.Fatalf("want GET, release list, PUT; got %+v", *reqs)
 	}
 	if dep := (*reqs)[2].deployment(t); dep["firmware"] != "fw-current" || dep["archive"] != "ar-1" {
 		t.Errorf("release PUT body: %+v", dep)
@@ -401,16 +405,16 @@ func TestUpdateDeploymentMissingGroupDoesNotFallBack(t *testing.T) {
 		t.Errorf("want the 404, got %v", err)
 	}
 	if len(*reqs) != 2 {
-		t.Errorf("want POST then GET, got %+v", *reqs)
+		t.Errorf("want release list then GET, got %+v", *reqs)
 	}
 }
 
 // A refused release (422) on a server with the API is an answer, not a sign
 // of an old server.
 func TestUpdateDeploymentReleaseRefusedDoesNotFallBack(t *testing.T) {
-	c, reqs := fakeDeploymentServer(t, func(int, deploymentRequest) (int, string) {
+	c, reqs := fakeDeploymentServer(t, releaseServer(func(int, deploymentRequest) (int, string) {
 		return http.StatusUnprocessableEntity, `{"errors":{"firmware":["The current release already has this firmware and archive"]}}`
-	})
+	}))
 
 	_, err := c.UpdateDeployment(context.Background(), "acme", "thermostat", "production",
 		DeploymentInput{Firmware: "fw-1"})
@@ -418,18 +422,18 @@ func TestUpdateDeploymentReleaseRefusedDoesNotFallBack(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("want the 422, got %v", err)
 	}
-	if len(*reqs) != 1 {
-		t.Errorf("want one request, got %+v", *reqs)
+	if len(*reqs) != 2 {
+		t.Errorf("want release list then POST, got %+v", *reqs)
 	}
 }
 
 func TestUpdateDeploymentReportsFailedReadBack(t *testing.T) {
-	c, _ := fakeDeploymentServer(t, func(_ int, r deploymentRequest) (int, string) {
+	c, _ := fakeDeploymentServer(t, releaseServer(func(_ int, r deploymentRequest) (int, string) {
 		if r.Method == http.MethodPost {
 			return http.StatusCreated, `{"data":{"number":2}}`
 		}
 		return http.StatusServiceUnavailable, `{"errors":{"detail":"maintenance"}}`
-	})
+	}))
 
 	_, err := c.UpdateDeployment(context.Background(), "acme", "thermostat", "production",
 		DeploymentInput{Firmware: "fw-2"})
@@ -441,20 +445,20 @@ func TestUpdateDeploymentReportsFailedReadBack(t *testing.T) {
 
 // DeployFirmware makes the release and stops: the group isn't read back.
 func TestDeployFirmwareDoesNotReadBack(t *testing.T) {
-	c, reqs := fakeDeploymentServer(t, func(_ int, r deploymentRequest) (int, string) {
+	c, reqs := fakeDeploymentServer(t, releaseServer(func(_ int, r deploymentRequest) (int, string) {
 		if r.Method == http.MethodPost {
 			return http.StatusCreated, `{"data":{"number":2}}`
 		}
 		return http.StatusServiceUnavailable, `{"errors":{"detail":"maintenance"}}`
-	})
+	}))
 
 	if err := c.DeployFirmware(context.Background(), "acme", "thermostat", "production", "fw-2"); err != nil {
 		t.Fatalf("DeployFirmware: %v", err)
 	}
-	if len(*reqs) != 1 {
-		t.Fatalf("want only the POST, got %+v", *reqs)
+	if len(*reqs) != 2 {
+		t.Fatalf("want only the release list and the POST, got %+v", *reqs)
 	}
-	if body := (*reqs)[0].release(t); len(body) != 1 || body["firmware"] != "fw-2" {
+	if body := (*reqs)[1].release(t); len(body) != 1 || body["firmware"] != "fw-2" {
 		t.Errorf("body: %+v", body)
 	}
 }
@@ -468,9 +472,85 @@ func TestDeployFirmwareFallsBack(t *testing.T) {
 		t.Fatalf("DeployFirmware: %v", err)
 	}
 	if len(*reqs) != 3 || (*reqs)[1].Method != http.MethodGet {
-		t.Fatalf("want POST, GET, PUT; got %+v", *reqs)
+		t.Fatalf("want release list, GET, PUT; got %+v", *reqs)
 	}
 	if dep := (*reqs)[2].deployment(t); len(dep) != 1 || dep["firmware"] != "fw-2" {
 		t.Errorf("release PUT body: %+v", dep)
+	}
+}
+
+// ── component artifacts ─────────────────────────────────────────────────────
+
+// componentReleases is a release list whose current release carries two
+// component artifacts, and an older one a third.
+const componentReleases = `{"data":[
+	{"number":3,"is_current":true,"component_artifacts":[
+		{"uuid":"ca-1","namespace":"container","vendor":"acme","model":"app","key":"image_digest","version":"1.2.0","label":"v1.2"},
+		{"uuid":"ca-2","namespace":"mcu","vendor":"acme","model":"motor","key":"firmware","version":"7","label":null}]},
+	{"number":2,"is_current":false,"component_artifacts":[{"uuid":"ca-old"}]}]}`
+
+// The POST gives a release only the component artifacts it names, so a new
+// firmware or archive must name the current release's, or it drops them.
+func TestNewReleaseKeepsComponentArtifacts(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(c *Client) error{
+		"firmware": func(c *Client) error {
+			_, err := c.UpdateDeployment(ctx, "acme", "thermostat", "production", DeploymentInput{Firmware: "fw-2"})
+			return err
+		},
+		"archive": func(c *Client) error {
+			_, err := c.UpdateDeployment(ctx, "acme", "thermostat", "production", DeploymentInput{Archive: "ar-1"})
+			return err
+		},
+		"deploy": func(c *Client) error {
+			return c.DeployFirmware(ctx, "acme", "thermostat", "production", "fw-2")
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			c, reqs := fakeDeploymentServer(t, func(_ int, r deploymentRequest) (int, string) {
+				switch {
+				case r.Method == http.MethodPost:
+					return http.StatusCreated, `{"data":{"number":4}}`
+				case r.Path == testReleasesPath:
+					return http.StatusOK, componentReleases
+				default:
+					return http.StatusOK, groupJSON
+				}
+			})
+			if err := call(c); err != nil {
+				t.Fatal(err)
+			}
+			posts := 0
+			for _, r := range *reqs {
+				if r.Method != http.MethodPost {
+					continue
+				}
+				posts++
+				got, _ := r.release(t)["component_artifacts"].([]any)
+				if len(got) != 2 || got[0] != "ca-1" || got[1] != "ca-2" {
+					t.Errorf("component_artifacts = %v, want the current release's", got)
+				}
+			}
+			if posts != 1 {
+				t.Errorf("want one POST, got %+v", *reqs)
+			}
+		})
+	}
+}
+
+// Making the release without knowing what the current one carries could drop
+// its component artifacts, so a failed read stops before the release.
+func TestNewReleaseStopsWhenComponentArtifactsUnreadable(t *testing.T) {
+	c, reqs := fakeDeploymentServer(t, func(int, deploymentRequest) (int, string) {
+		return http.StatusServiceUnavailable, `{"errors":{"detail":"maintenance"}}`
+	})
+
+	err := c.DeployFirmware(context.Background(), "acme", "thermostat", "production", "fw-2")
+	if err == nil || !strings.Contains(err.Error(), "reading the current release's component artifacts") {
+		t.Errorf("want the failed read, got %v", err)
+	}
+	if len(*reqs) != 1 {
+		t.Errorf("no release should be sent, got %+v", *reqs)
 	}
 }

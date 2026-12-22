@@ -369,7 +369,13 @@ func signForUpload(cmd *cobra.Command, cfg *config.Config, org, path string, for
 // signed .avm is not left lying around as a .fw. The caller removes it; it is
 // also removed should nh exit on an interrupt before the caller can.
 func signedTempPath(format firmware.Format) (string, error) {
-	out, err := os.CreateTemp("", "nh-signed-*"+format.Extension())
+	return tempPath("", "nh-signed-*"+format.Extension())
+}
+
+// tempPath creates an empty temporary file in dir ($TMPDIR when empty), with
+// the same cleanup as signedTempPath.
+func tempPath(dir, pattern string) (string, error) {
+	out, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("creating temporary file: %w", err)
 	}
@@ -724,6 +730,10 @@ const signWaitDelay = 500 * time.Millisecond
 // image to a temporary file whose path is returned. The caller is responsible
 // for removing it.
 //
+// The signed image goes beside inPath, not in $TMPDIR: fwup writes it to
+// inPath + ".tmp" and renames that to the output, which fails when the two are
+// on different filesystems (/tmp is often a tmpfs).
+//
 // The key goes to fwup in a private temporary file (-s) rather than as
 // --private-key, where any local user could read it from the process list.
 func signFirmware(ctx context.Context, inPath, privateKey string) (string, error) {
@@ -748,7 +758,9 @@ func signFirmware(ctx context.Context, inPath, privateKey string) (string, error
 		return "", fmt.Errorf("writing temporary key file: %w", err)
 	}
 
-	outPath, err := signedTempPath(firmware.Fwup)
+	// Not named .fw: a leftover would match the glob that detects a Nerves
+	// project's firmware.
+	outPath, err := tempPath(filepath.Dir(inPath), ".nh-signed-*")
 	if err != nil {
 		return "", err
 	}
@@ -757,11 +769,13 @@ func signFirmware(ctx context.Context, inPath, privateKey string) (string, error
 	// Once Ctrl-C kills fwup, stop waiting on a pipe some child of it may
 	// hold open, so the key file is removed now.
 	sign.WaitDelay = signWaitDelay
-	var stderr bytes.Buffer
-	sign.Stderr = &stderr
+	// fwup reports some errors on stdout, so keep both.
+	var output bytes.Buffer
+	sign.Stdout = &output
+	sign.Stderr = &output
 	if err := sign.Run(); err != nil {
 		os.Remove(outPath)
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if msg := strings.TrimSpace(output.String()); msg != "" {
 			return "", fmt.Errorf("fwup signing failed: %s", msg)
 		}
 		return "", fmt.Errorf("fwup signing failed: %w", err)

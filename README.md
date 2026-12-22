@@ -168,7 +168,8 @@ variable — see [Configuration](#configuration)):
   ```
 
 **`nh device`** — manage devices
-- `list` — list devices in a product (`--filter key:value`, `--sort`, `--page`);
+- `list` — list devices in a product (`--filter key:value`, `--sort`, `--page`,
+  `--page-size`, at most 100);
   `-q`/`--query` takes the web UI search bar's advanced query language,
   including custom health metrics (needs NervesHub v2.5.0 or later; see
   `nh device list --help` for each column's operators):
@@ -305,10 +306,13 @@ release can deliver to devices)
   so `--state on` turns it on with a second request
 - `update <name>` — `--firmware`, `--archive` and `--required` create a new
   release (`--archive` on its own keeps the current firmware); `--state`,
-  `--version`, `--tag`, `--tag-operator`, `--delta-updatable` and `--notes`
+  `--version`, `--tag`, `--tag-operator`, `--delta-updatable`, `--notes` and
+  `--unanswered-update-pause <minutes>` (0 to 60: how long to hold new updates
+  to a device that didn't answer its last one; needs NervesHub v2.6.0 or later)
   change the group's settings. `--tag ""` and `--version ""` clear a condition.
   A new release and setting changes go to the server as separate requests:
   settings (and `--state off`) first, then the release, then `--state on`.
+  The new release keeps the current release's component artifacts.
   The release is created with `POST .../releases` on a server that has the
   release API, and with the older release `PUT` otherwise (`firmware upload
   --deploy` does the same)
@@ -322,7 +326,8 @@ release can deliver to devices)
   `--connecting-code-file <path>` (`-` for stdin), and
   `--connecting-code-mode first|last|override` (where the release's code runs
   relative to the group's; the server defaults to `last`). The new release
-  becomes the current one and has no archive unless `--archive` is given
+  becomes the current one and has no archive unless `--archive` is given. It has
+  no component artifacts either; `nh deployment update --firmware` keeps them
 - `release update <group> <number>` — `--required` or `--required=false`,
   `--connecting-code`, `--connecting-code-file` or `--clear-connecting-code`,
   and `--connecting-code-mode`. A release's firmware, archive, description and
@@ -378,6 +383,20 @@ no sign-in needed); `--timeout` sets how long to wait
 - `create`/`update` take `--name`, `--text` or `--text-file`, `--tags` (comma-separated;
   `--tags ""` on update clears them) and `--language elixir|shell` (how the device
   runs the body; the server defaults to `elixir`)
+
+**`nh error`** (alias `errors`) — read the errors a product's devices report, one
+entry per distinct error (they are resolved and muted in the web interface)
+- `list` — `--status unresolved|resolved|muted|all` (default `all`), `--search`
+  (text in the reason or top frame), `--firmware <version>` (last seen on),
+  `--sort last_seen|first_seen|count`, `--page`, `--page-size` (at most 100)
+- `show <id>` — an error, the devices it was seen on, and its latest occurrence
+  with the stacktrace
+- `occurrences <id>` — its occurrences, newest first: `--limit` (1-100, default
+  20), `--offset` to page back, `--before` (ISO 8601, or an offset like `2h`);
+  `-o json` includes each one's stacktrace, message and context
+- These commands need a NervesHub server release newer than v2.6.1, and say so on
+  an older one. `show` and `occurrences` also need the server to have an
+  analytics database, which keeps occurrences for 30 days by default
 
 **`nh config`** — view and change persisted CLI defaults (see below)
 

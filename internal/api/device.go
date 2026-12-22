@@ -134,7 +134,8 @@ type ListDevicesOptions struct {
 	// key in Filters.
 	Query string
 	// Filters are sent verbatim as filters[key]=value. Check them with
-	// PrepareDeviceFilters first: the server ignores keys it doesn't know.
+	// PrepareDeviceFilters first: servers before v2.6.0 ignore keys they
+	// don't know.
 	Filters map[string]string
 }
 

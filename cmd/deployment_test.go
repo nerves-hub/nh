@@ -341,6 +341,7 @@ func TestDeploymentUpdate(t *testing.T) {
 func TestDeploymentUpdateFirmwareAndSettings(t *testing.T) {
 	srv, reqs := deploymentFake(t,
 		`{"data":{"name":"production","state":"off"}}`,
+		`{"data":[{"number":3,"is_current":true,"component_artifacts":[{"uuid":"ca-1"}]}]}`,
 		`{"data":{"number":4,"firmware":{"uuid":"fw-2"},"required":true,"is_current":true}}`,
 		`{"data":{"name":"production","state":"on","firmware_uuid":"fw-2"}}`,
 	)
@@ -355,12 +356,13 @@ func TestDeploymentUpdateFirmwareAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if len(*reqs) != 3 {
-		t.Fatalf("want settings, release, turn-on; got %+v", *reqs)
+	if len(*reqs) != 4 {
+		t.Fatalf("want settings, release list, release, turn-on; got %+v", *reqs)
 	}
 	const group = "/api/orgs/acme/products/thermostat/deployments/production"
 	for i, want := range []struct{ method, path string }{
 		{http.MethodPut, group},
+		{http.MethodGet, group + "/releases"},
 		{http.MethodPost, group + "/releases"},
 		{http.MethodPut, group},
 	} {
@@ -382,10 +384,12 @@ func TestDeploymentUpdateFirmwareAndSettings(t *testing.T) {
 		t.Errorf("--tag \"\" and --version \"\" should clear the conditions, got %+v", cond)
 	}
 	// The release endpoint takes a flat body.
-	if release := (*reqs)[1].body; len(release) != 2 || release["firmware"] != "fw-2" || release["required"] != true {
+	if release := (*reqs)[2].body; len(release) != 3 || release["firmware"] != "fw-2" || release["required"] != true {
 		t.Errorf("release body: %+v", release)
+	} else if got, _ := release["component_artifacts"].([]any); len(got) != 1 || got[0] != "ca-1" {
+		t.Errorf("the release should keep the current component artifacts, got %+v", release)
 	}
-	if on, _ := (*reqs)[2].body["deployment"].(map[string]any); len(on) != 1 || on["state"] != "on" {
+	if on, _ := (*reqs)[3].body["deployment"].(map[string]any); len(on) != 1 || on["state"] != "on" {
 		t.Errorf("turn-on body: %+v", on)
 	}
 	var got map[string]any
@@ -397,6 +401,7 @@ func TestDeploymentUpdateFirmwareAndSettings(t *testing.T) {
 func TestDeploymentUpdateArchive(t *testing.T) {
 	srv, reqs := deploymentFake(t,
 		`{"data":{"name":"production","firmware_uuid":"fw-current"}}`,
+		`{"data":[{"number":1,"is_current":true}]}`,
 		`{"data":{"number":2,"firmware":{"uuid":"fw-current"},"archive_uuid":"ar-1"}}`,
 		`{"data":{"name":"production","firmware_uuid":"fw-current","archive_uuid":"ar-1"}}`,
 	)
@@ -409,11 +414,11 @@ func TestDeploymentUpdateArchive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if len(*reqs) != 3 || (*reqs)[0].method != http.MethodGet || (*reqs)[1].method != http.MethodPost ||
-		(*reqs)[2].method != http.MethodGet {
-		t.Fatalf("want GET, POST release, GET; got %+v", *reqs)
+	if len(*reqs) != 4 || (*reqs)[0].method != http.MethodGet || (*reqs)[1].method != http.MethodGet ||
+		(*reqs)[2].method != http.MethodPost || (*reqs)[3].method != http.MethodGet {
+		t.Fatalf("want GET, GET release list, POST release, GET; got %+v", *reqs)
 	}
-	if rel := (*reqs)[1].body; rel["firmware"] != "fw-current" || rel["archive"] != "ar-1" {
+	if rel := (*reqs)[2].body; rel["firmware"] != "fw-current" || rel["archive"] != "ar-1" {
 		t.Errorf("release body: %+v", rel)
 	}
 	// The group read back after the release is what's printed.
@@ -437,7 +442,7 @@ func TestDeploymentUpdateRequiredNeedsRelease(t *testing.T) {
 func TestDeploymentShowExtraFields(t *testing.T) {
 	srv, _ := deploymentFake(t, `{"data":{
 		"name":"production","state":"on","is_active":true,
-		"firmware_uuid":"fw-1","archive_uuid":"ar-1","notes":"summer batch\nsecond line",
+		"firmware_uuid":"fw-1","archive_uuid":"ar-1","notes":"summer batch\nsecond line","unanswered_update_pause_minutes":15,
 		"conditions":{"tags":["a","b"],"version":"","tag_operator":"or"},
 		"current_release":{"number":2,"required":true,"firmware":{"uuid":"fw-1","version":"1.0.0"}}
 	}}`)
@@ -450,7 +455,7 @@ func TestDeploymentShowExtraFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	for _, want := range []string{"Tag operator:", "or (any tag)", "Archive:", "ar-1", "Release required:", "Notes:", "summer batch"} {
+	for _, want := range []string{"Tag operator:", "or (any tag)", "Archive:", "ar-1", "Release required:", "Unanswered update pause:", "15 min", "Notes:", "summer batch"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("detail missing %q, got:\n%s", want, out)
 		}
@@ -463,6 +468,25 @@ func TestDeploymentShowExtraFields(t *testing.T) {
 	}
 	if !strings.Contains(out, "second line") {
 		t.Errorf("notes second line missing:\n%s", out)
+	}
+}
+
+func TestDeploymentUpdateUnansweredUpdatePause(t *testing.T) {
+	srv, reqs := deploymentFake(t, `{"data":{"name":"production","unanswered_update_pause_minutes":30}}`)
+	args := []string{"deployment", "update", "production", "--org", "acme", "--product", "thermostat",
+		"--uri", srv.URL, "--token", "tok", "--unanswered-update-pause"}
+
+	if _, err := execCmd(t, "", append(args, "61")...); err == nil || !strings.Contains(err.Error(), "use 0 to 60 minutes") {
+		t.Errorf("want a range error, got %v", err)
+	}
+	if len(*reqs) != 0 {
+		t.Fatalf("no request should be sent, got %+v", *reqs)
+	}
+	if _, err := execCmd(t, "", append(args, "30")...); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if dep, _ := (*reqs)[0].body["deployment"].(map[string]any); len(dep) != 1 || dep["unanswered_update_pause_minutes"] != 30.0 {
+		t.Errorf("body: %+v", (*reqs)[0].body)
 	}
 }
 

@@ -226,7 +226,7 @@ giving up.`,
 
 func init() {
 	deviceScriptsCmd.Flags().Int("page", 0, "page number to fetch")
-	deviceScriptsCmd.Flags().Int("page-size", 0, "number of scripts per page")
+	deviceScriptsCmd.Flags().Int("page-size", 0, "number of scripts per page (at most 100)")
 	deviceRunScriptCmd.Flags().Duration("timeout", 0, "how long the server waits for the device's output, e.g. 2m (server default 30s)")
 	deviceCmd.AddCommand(deviceScriptsCmd)
 	deviceCmd.AddCommand(deviceRunScriptCmd)

@@ -38,9 +38,12 @@ type DeploymentRelease struct {
 	Number      int      `json:"number"`
 	Firmware    Firmware `json:"firmware"`
 	ArchiveUUID string   `json:"archive_uuid"`
-	Required    bool     `json:"required"`
-	Description string   `json:"description"`
-	Notes       string   `json:"notes"`
+	// ComponentArtifacts are the updates the release carries for components
+	// attached to a device. Servers before v2.6.0 don't send them.
+	ComponentArtifacts []ReleaseComponentArtifact `json:"component_artifacts,omitempty"`
+	Required           bool                       `json:"required"`
+	Description        string                     `json:"description"`
+	Notes              string                     `json:"notes"`
 	// ConnectingCode is Elixir run on a device when it connects, as long as
 	// this release is the one it is sent. ConnectingCodeMode says where it
 	// runs relative to the group's own connecting code: "first", "last" or
@@ -54,6 +57,18 @@ type DeploymentRelease struct {
 	CreatedBy  *ReleaseAuthor `json:"created_by"`
 	InsertedAt Timestamp      `json:"inserted_at"`
 	UpdatedAt  Timestamp      `json:"updated_at"`
+}
+
+// ReleaseComponentArtifact is a component artifact a release carries. An
+// artifact is named by its UUID when creating a release.
+type ReleaseComponentArtifact struct {
+	UUID      string `json:"uuid"`
+	Namespace string `json:"namespace"`
+	Vendor    string `json:"vendor"`
+	Model     string `json:"model"`
+	Key       string `json:"key"`
+	Version   string `json:"version"`
+	Label     string `json:"label"`
 }
 
 // ReleaseAuthor is who created a release: a user (Type "user", with an
@@ -96,16 +111,19 @@ type ReleaseUpdate struct {
 }
 
 // releaseCreateBody is the flat POST body. DeploymentReleaseController.create
-// looks firmware and archive up by UUID and takes required, description,
-// notes, connecting_code and connecting_code_mode.
+// looks firmware, archive and component_artifacts up by UUID and takes
+// required, description, notes, connecting_code and connecting_code_mode.
 type releaseCreateBody struct {
-	Firmware           string `json:"firmware"`
-	Archive            string `json:"archive,omitempty"`
-	Required           *bool  `json:"required,omitempty"`
-	Description        string `json:"description,omitempty"`
-	Notes              string `json:"notes,omitempty"`
-	ConnectingCode     string `json:"connecting_code,omitempty"`
-	ConnectingCodeMode string `json:"connecting_code_mode,omitempty"`
+	Firmware string `json:"firmware"`
+	Archive  string `json:"archive,omitempty"`
+	// ComponentArtifacts are UUIDs. Left out, the release carries none,
+	// whatever the previous release had.
+	ComponentArtifacts []string `json:"component_artifacts,omitempty"`
+	Required           *bool    `json:"required,omitempty"`
+	Description        string   `json:"description,omitempty"`
+	Notes              string   `json:"notes,omitempty"`
+	ConnectingCode     string   `json:"connecting_code,omitempty"`
+	ConnectingCodeMode string   `json:"connecting_code_mode,omitempty"`
 }
 
 // ListDeploymentReleases returns a deployment group's releases, newest first,
@@ -267,21 +285,30 @@ func (c *Client) explainReleaseNotFound(ctx context.Context, org, product, name 
 	return ErrReleasesUnsupported
 }
 
-// sendRelease creates the release UpdateDeployment asks for. It uses
+// sendRelease creates the release UpdateDeployment asks for, carrying the same
+// component artifacts as the group's current release. It uses
 // POST .../releases where the server has it, and otherwise the release PUT
-// that older servers take, which UpdateDeployment always sent before. A 404
-// from the POST means no release endpoint only when the group is known to
-// exist: groupKnown says an earlier request already found it, and otherwise
-// it is looked up. It returns the group when the request that made the
-// release answers with it, which only the PUT does.
+// that older servers take, which UpdateDeployment always sent before.
+//
+// The POST makes a release with only the component artifacts it names, so the
+// current release's are read first. That read also says whether the server has
+// the release endpoints: a 404 means it doesn't, but only when the group is
+// known to exist. groupKnown says an earlier request already found it, and
+// otherwise it is looked up. It returns the group when the request that made
+// the release answers with it, which only the PUT does.
 func (c *Client) sendRelease(ctx context.Context, org, product, name string, rb releaseBody, groupKnown bool) (*Deployment, error) {
-	_, err := c.postRelease(ctx, org, product, name, releaseCreateBody{
-		Firmware: rb.Firmware,
-		Archive:  rb.Archive,
-		Required: rb.Required,
-	})
-	if err == nil || !isNotFound(err) {
+	releases, err := c.listReleases(ctx, org, product, name)
+	switch {
+	case err == nil:
+		_, err = c.postRelease(ctx, org, product, name, releaseCreateBody{
+			Firmware:           rb.Firmware,
+			Archive:            rb.Archive,
+			ComponentArtifacts: currentComponentArtifacts(releases),
+			Required:           rb.Required,
+		})
 		return nil, err
+	case !isNotFound(err):
+		return nil, fmt.Errorf("reading the current release's component artifacts: %w", err)
 	}
 	if !groupKnown {
 		if _, groupErr := c.GetDeployment(ctx, org, product, name); groupErr != nil {
@@ -294,11 +321,26 @@ func (c *Client) sendRelease(ctx context.Context, org, product, name string, rb 
 	return c.putDeployment(ctx, org, product, name, rb)
 }
 
+// currentComponentArtifacts returns the UUIDs of the component artifacts the
+// current release among releases carries.
+func currentComponentArtifacts(releases []DeploymentRelease) []string {
+	var uuids []string
+	for _, r := range releases {
+		if !r.IsCurrent {
+			continue
+		}
+		for _, a := range r.ComponentArtifacts {
+			uuids = append(uuids, a.UUID)
+		}
+	}
+	return uuids
+}
+
 // DeployFirmware gives a deployment group a new release of firmware, with no
-// archive, and changes nothing else. Like UpdateDeployment it uses
-// POST .../releases where the server has it and the release PUT otherwise, but
-// it doesn't read the group back afterwards, so a failed read can't report a
-// release that was made as a failure.
+// archive and the current release's component artifacts, and changes nothing
+// else. Like UpdateDeployment it uses POST .../releases where the server has it
+// and the release PUT otherwise, but it doesn't read the group back afterwards,
+// so a failed read can't report a release that was made as a failure.
 func (c *Client) DeployFirmware(ctx context.Context, org, product, name, firmware string) error {
 	if err := checkReleaseScope(org, product, name); err != nil {
 		return err
