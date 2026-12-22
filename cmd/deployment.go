@@ -143,6 +143,9 @@ func runDeploymentShow(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(tw, "Devices:\t%d\n", d.DeviceCount)
 	fmt.Fprintf(tw, "Releases:\t%d\n", d.ReleasesCount)
 	fmt.Fprintf(tw, "Delta updatable:\t%s\n", yesNo(d.DeltaUpdatable))
+	if m := d.UnansweredUpdatePauseMinutes; m != nil {
+		fmt.Fprintf(tw, "Unanswered update pause:\t%d min\n", *m)
+	}
 	fmt.Fprintf(tw, "Version condition:\t%s\n", orDash(d.Conditions.Version))
 	fmt.Fprintf(tw, "Tag conditions:\t%s\n", orDash(strings.Join(d.Conditions.Tags, ", ")))
 	fmt.Fprintf(tw, "Tag operator:\t%s\n", tagOperatorLabel(d.Conditions.TagOperator))
@@ -255,9 +258,14 @@ current firmware. The new release keeps the current one's component artifacts.
 --required marks it required, so devices install it on the way to any later
 release.
 
---state, --version, --tag, --tag-operator, --delta-updatable and --notes
-change the group's own settings. --tag replaces the tag list, and --tag "" or
---version "" clears it.
+--state, --version, --tag, --tag-operator, --delta-updatable, --notes and
+--unanswered-update-pause change the group's own settings. --tag replaces the
+tag list, and --tag "" or --version "" clears it.
+
+--unanswered-update-pause is how many minutes (0 to 60) NervesHub sends no new
+update to a device whose update expired, or that came back without it, in case
+it's still working on that one. Updates sent by hand, or that the device asks
+for, still go out. It needs NervesHub v2.6.0 or later.
 
 The server applies a new release and setting changes in separate requests, so
 nh sends them one after another: the settings (including --state off) first,
@@ -289,6 +297,7 @@ func init() {
 	}
 	deploymentUpdateCmd.Flags().String("archive", "", "archive UUID for the new release")
 	deploymentUpdateCmd.Flags().Bool("required", false, "mark the new release required")
+	deploymentUpdateCmd.Flags().Int("unanswered-update-pause", 0, "minutes (0 to 60) to hold new updates to a device that didn't answer its last one")
 }
 
 // deploymentInputFromFlags reads the deployment write flags, returning the
@@ -356,6 +365,14 @@ func deploymentInputFromFlags(cmd *cobra.Command) (api.DeploymentInput, bool, er
 		in.Notes = &v
 		changed = true
 	}
+	if flags.Lookup("unanswered-update-pause") != nil && flags.Changed("unanswered-update-pause") {
+		v, _ := flags.GetInt("unanswered-update-pause")
+		if v < 0 || v > api.MaxUnansweredUpdatePause {
+			return in, false, fmt.Errorf("invalid --unanswered-update-pause %d: use 0 to %d minutes", v, api.MaxUnansweredUpdatePause)
+		}
+		in.UnansweredUpdatePauseMinutes = &v
+		changed = true
+	}
 	if in.Required != nil && in.Firmware == "" && in.Archive == "" {
 		return in, false, errors.New("--required marks a new release; pass --firmware or --archive with it")
 	}
@@ -411,7 +428,7 @@ func runDeploymentUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if !changed {
-		return errors.New("nothing to update: provide --firmware, --archive, --required, --state, --version, --tag, --tag-operator, --delta-updatable, or --notes")
+		return errors.New("nothing to update: provide --firmware, --archive, --required, --state, --version, --tag, --tag-operator, --delta-updatable, --notes, or --unanswered-update-pause")
 	}
 
 	client, err := newAuthedClient(cfg)

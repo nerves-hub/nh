@@ -168,7 +168,8 @@ variable — see [Configuration](#configuration)):
   ```
 
 **`nh device`** — manage devices
-- `list` — list devices in a product (`--filter key:value`, `--sort`, `--page`);
+- `list` — list devices in a product (`--filter key:value`, `--sort`, `--page`,
+  `--page-size`, at most 100);
   `-q`/`--query` takes the web UI search bar's advanced query language,
   including custom health metrics (needs NervesHub v2.5.0 or later; see
   `nh device list --help` for each column's operators):
@@ -277,7 +278,9 @@ release can deliver to devices)
   so `--state on` turns it on with a second request
 - `update <name>` — `--firmware`, `--archive` and `--required` create a new
   release (`--archive` on its own keeps the current firmware); `--state`,
-  `--version`, `--tag`, `--tag-operator`, `--delta-updatable` and `--notes`
+  `--version`, `--tag`, `--tag-operator`, `--delta-updatable`, `--notes` and
+  `--unanswered-update-pause <minutes>` (0 to 60: how long to hold new updates
+  to a device that didn't answer its last one; needs NervesHub v2.6.0 or later)
   change the group's settings. `--tag ""` and `--version ""` clear a condition.
   A new release and setting changes go to the server as separate requests:
   settings (and `--state off`) first, then the release, then `--state on`.

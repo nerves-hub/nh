@@ -42,7 +42,8 @@ The org and product are taken from --org/--product, the NERVES_HUB_ORG/
 NERVES_HUB_PRODUCT environment variables, or your saved settings.
 
 Results are paginated; use --page and --page-size to navigate. When omitted,
-the server's defaults apply.
+the server's defaults apply. NervesHub v2.6.0 and later return at most 100
+devices a page, whatever --page-size asks for.
 
 Use --sort to order the results, e.g. --sort identifier or
 --sort identifier:desc. The direction is optional and defaults to asc. The
@@ -64,14 +65,19 @@ e.g. --filter connection:not_seen --filter tags:prod. The keys are:
   alarm, firmware_version
                       any text
   state               attention, online, updating, offline
-  reason              unhealthy, failing, not_seen
+  reason              unhealthy, failing, anomaly, peers, not_seen (anomaly and
+                      peers need a release newer than v2.6.1, which no longer
+                      takes not_seen)
   display_deleted     exclude (default), include, only
-  has_no_tags         true
+  has_no_tags         true, false (the same as leaving it out)
+  only_updating       true, false; true lists only devices installing an update
+                      now (needs v2.6.0 or later: older servers ignore it)
   tags                tags, comma-separated; a device needs all of them, each
                       matched as part of a tag (prod matches production)
   identifier, search  text to look for in the identifier, or in any text field
   platform, signer_ca exact values
-  deployment_id       a deployment group's numeric ID
+  deployment_id       a deployment group's numeric ID, or -1 for devices in no
+                      group (-1 needs v2.6.0 or later)
   metrics_key, metrics_value, metrics_operator
                       a custom metric's latest reading compared with a number;
                       the operator is gt (default) or lt
@@ -80,8 +86,8 @@ e.g. --filter connection:not_seen --filter tags:prod. The keys are:
 connection:asleep matches devices that said they were going to sleep when
 they last disconnected, including ones now overdue. The keys from connection
 down to alarm take several comma-separated values and match any of them. nh
-rejects keys and values the server would ignore, since it would otherwise
-list every device as if they all matched.
+rejects keys and values it doesn't know, since an older server would ignore
+them and list every device as if they all matched.
 
 Use --query for the advanced query language from the web UI's search bar.
 Values are quoted strings, except metric:<key> values, which are bare
@@ -132,7 +138,7 @@ request, and a server that passes it isn't checked again for a day.`,
 
 func init() {
 	deviceListCmd.Flags().Int("page", 0, "page number to fetch")
-	deviceListCmd.Flags().Int("page-size", 0, "number of devices per page")
+	deviceListCmd.Flags().Int("page-size", 0, "number of devices per page (at most 100)")
 	deviceListCmd.Flags().String("sort", "", "sort by column, e.g. identifier or identifier:desc (see --help for the columns)")
 	deviceListCmd.Flags().StringArray("filter", nil, "filter results as key:value; repeatable, e.g. --filter tags:prod (see --help for the keys)")
 	deviceListCmd.Flags().StringP("query", "q", "", `advanced query expression, e.g. 'metric:cpu_temp > 70'`)

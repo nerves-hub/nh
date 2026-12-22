@@ -33,17 +33,21 @@ import (
 // Deployment is a product's deployment group, as returned by the
 // /orgs/{org}/products/{product}/deployments endpoints.
 type Deployment struct {
-	Name           string               `json:"name"`
-	State          string               `json:"state"`
-	IsActive       bool                 `json:"is_active"`
-	DeviceCount    int                  `json:"device_count"`
-	ReleasesCount  int                  `json:"releases_count"`
-	FirmwareUUID   string               `json:"firmware_uuid"`
-	ArchiveUUID    string               `json:"archive_uuid"`
-	DeltaUpdatable bool                 `json:"delta_updatable"`
-	Notes          string               `json:"notes"`
-	Conditions     DeploymentConditions `json:"conditions"`
-	CurrentRelease *CurrentRelease      `json:"current_release,omitempty"`
+	Name           string `json:"name"`
+	State          string `json:"state"`
+	IsActive       bool   `json:"is_active"`
+	DeviceCount    int    `json:"device_count"`
+	ReleasesCount  int    `json:"releases_count"`
+	FirmwareUUID   string `json:"firmware_uuid"`
+	ArchiveUUID    string `json:"archive_uuid"`
+	DeltaUpdatable bool   `json:"delta_updatable"`
+	// UnansweredUpdatePauseMinutes is how long the server sends no new update
+	// to a device whose update expired, or that came back without it. It is
+	// nil from servers before v2.6.0, which don't have the setting.
+	UnansweredUpdatePauseMinutes *int                 `json:"unanswered_update_pause_minutes,omitempty"`
+	Notes                        string               `json:"notes"`
+	Conditions                   DeploymentConditions `json:"conditions"`
+	CurrentRelease               *CurrentRelease      `json:"current_release,omitempty"`
 }
 
 // DeploymentConditions are the targeting rules for a deployment group.
@@ -142,7 +146,18 @@ type DeploymentInput struct {
 	TagOperator    string    // "and" or "or"
 	DeltaUpdatable *bool
 	Notes          *string
+	// UnansweredUpdatePauseMinutes is 0 to MaxUnansweredUpdatePause (update
+	// only: the create endpoint doesn't take it).
+	UnansweredUpdatePauseMinutes *int
 }
+
+// MaxUnansweredUpdatePause is the longest unanswered update pause the server
+// accepts, in minutes.
+const MaxUnansweredUpdatePause = 60
+
+// ErrUpdatePauseUnsupported is returned when the server took a settings update
+// but has no unanswered update pause, which it then ignored.
+var ErrUpdatePauseUnsupported = errors.New("this NervesHub server has no unanswered update pause (it needs v2.6.0 or later) and ignored it; any other settings were updated")
 
 // hasRelease reports whether in asks for a new release.
 func (in DeploymentInput) hasRelease() bool {
@@ -152,7 +167,8 @@ func (in DeploymentInput) hasRelease() bool {
 // hasGroupSettings reports whether in changes any setting of the group itself.
 func (in DeploymentInput) hasGroupSettings() bool {
 	return in.State != "" || in.Version != nil || in.Tags != nil ||
-		in.TagOperator != "" || in.DeltaUpdatable != nil || in.Notes != nil
+		in.TagOperator != "" || in.DeltaUpdatable != nil || in.Notes != nil ||
+		in.UnansweredUpdatePauseMinutes != nil
 }
 
 type conditionsBody struct {
@@ -195,6 +211,8 @@ type groupBody struct {
 	DeltaUpdatable *bool           `json:"delta_updatable,omitempty"`
 	Notes          *string         `json:"notes,omitempty"`
 	Conditions     *conditionsBody `json:"conditions,omitempty"`
+
+	UnansweredUpdatePauseMinutes *int `json:"unanswered_update_pause_minutes,omitempty"`
 }
 
 func (in DeploymentInput) groupBody() groupBody {
@@ -203,6 +221,8 @@ func (in DeploymentInput) groupBody() groupBody {
 		DeltaUpdatable: in.DeltaUpdatable,
 		Notes:          in.Notes,
 		Conditions:     in.conditions(),
+
+		UnansweredUpdatePauseMinutes: in.UnansweredUpdatePauseMinutes,
 	}
 }
 
@@ -229,6 +249,10 @@ func (c *Client) CreateDeployment(ctx context.Context, org, product, name string
 	}
 	if in.Archive != "" || in.Required != nil {
 		return nil, errors.New("api: archive and required are set on a release; create the deployment, then update it")
+	}
+
+	if in.UnansweredUpdatePauseMinutes != nil {
+		return nil, errors.New("api: the unanswered update pause can't be set on create; create the deployment, then update it")
 	}
 
 	// create_changeset does cast_embed(:conditions, required: true), so the
@@ -312,9 +336,13 @@ func (c *Client) UpdateDeployment(ctx context.Context, org, product, name string
 		return nil, errors.New("api: required applies to a new release, which needs a firmware or an archive")
 	}
 
+	if m := in.UnansweredUpdatePauseMinutes; m != nil && (*m < 0 || *m > MaxUnansweredUpdatePause) {
+		return nil, fmt.Errorf("api: the unanswered update pause must be 0 to %d minutes", MaxUnansweredUpdatePause)
+	}
+
 	// Without a release there is nothing to order, so one request does it.
 	if !release {
-		return c.putDeployment(ctx, org, product, name, in.groupBody())
+		return c.putSettings(ctx, org, product, name, in.groupBody())
 	}
 
 	rb := releaseBody{Firmware: in.Firmware, Archive: in.Archive, Required: in.Required}
@@ -343,7 +371,10 @@ func (c *Client) UpdateDeployment(ctx context.Context, org, product, name string
 
 	var done []string
 	if before != (groupBody{}) {
-		if _, err := c.putDeployment(ctx, org, product, name, before); err != nil {
+		if _, err := c.putSettings(ctx, org, product, name, before); err != nil {
+			if errors.Is(err, ErrUpdatePauseUnsupported) {
+				return nil, fmt.Errorf("%w; the new release was not created", err)
+			}
 			return nil, err
 		}
 		done = append(done, "its settings were updated")
@@ -376,6 +407,19 @@ func partialUpdateError(name string, done []string, step string, err error) erro
 		return err
 	}
 	return fmt.Errorf("deployment group %q: %s, but %s failed: %w", name, strings.Join(done, " and "), step, err)
+}
+
+// putSettings changes a group's settings. A server without the unanswered
+// update pause ignores it, which shows in the group it answers with.
+func (c *Client) putSettings(ctx context.Context, org, product, name string, body groupBody) (*Deployment, error) {
+	d, err := c.putDeployment(ctx, org, product, name, body)
+	if err != nil {
+		return nil, err
+	}
+	if body.UnansweredUpdatePauseMinutes != nil && d.UnansweredUpdatePauseMinutes == nil {
+		return nil, ErrUpdatePauseUnsupported
+	}
+	return d, nil
 }
 
 // putDeployment sends one PUT with body wrapped in a "deployment" key.

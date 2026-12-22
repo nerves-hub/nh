@@ -45,7 +45,7 @@ NERVES_HUB_PRODUCT environment variables, or your saved settings.`,
 
 func init() {
 	scriptListCmd.Flags().Int("page", 0, "page number to fetch")
-	scriptListCmd.Flags().Int("page-size", 0, "number of scripts per page")
+	scriptListCmd.Flags().Int("page-size", 0, "number of scripts per page (at most 100)")
 	scriptCmd.AddCommand(scriptListCmd)
 }
 

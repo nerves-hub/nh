@@ -518,7 +518,7 @@ func TestUpdateDeploymentValidation(t *testing.T) {
 
 func TestDeploymentDecodesShownFields(t *testing.T) {
 	c, _ := fakeDeploymentServer(t, func(int, deploymentRequest) (int, string) {
-		return http.StatusOK, `{"data":{"name":"production","archive_uuid":"ar-1","notes":"why",
+		return http.StatusOK, `{"data":{"name":"production","archive_uuid":"ar-1","notes":"why","unanswered_update_pause_minutes":0,
 			"conditions":{"version":"","tags":["a"],"tag_operator":"or"},
 			"current_release":{"number":2,"required":true,"firmware":{"uuid":"fw-1"}}}}`
 	})
@@ -527,7 +527,53 @@ func TestDeploymentDecodesShownFields(t *testing.T) {
 		t.Fatalf("GetDeployment: %v", err)
 	}
 	if d.ArchiveUUID != "ar-1" || d.Notes != "why" || d.Conditions.TagOperator != "or" ||
+		d.UnansweredUpdatePauseMinutes == nil || *d.UnansweredUpdatePauseMinutes != 0 ||
 		d.CurrentRelease == nil || !d.CurrentRelease.Required {
 		t.Errorf("decoded: %+v (release %+v)", d, d.CurrentRelease)
+	}
+}
+
+func deploymentInt(i int) *int { return &i }
+
+// The pause is a group setting, and 0 is a value of its own, so it is sent.
+func TestUpdateDeploymentUnansweredUpdatePause(t *testing.T) {
+	c, reqs := fakeDeploymentServer(t, func(int, deploymentRequest) (int, string) {
+		return http.StatusOK, `{"data":{"name":"production","unanswered_update_pause_minutes":0}}`
+	})
+
+	if _, err := c.UpdateDeployment(context.Background(), "acme", "thermostat", "production",
+		DeploymentInput{UnansweredUpdatePauseMinutes: deploymentInt(0)}); err != nil {
+		t.Fatalf("UpdateDeployment: %v", err)
+	}
+	if len(*reqs) != 1 {
+		t.Fatalf("want one request, got %+v", *reqs)
+	}
+	if dep := (*reqs)[0].deployment(t); len(dep) != 1 || dep["unanswered_update_pause_minutes"] != 0.0 {
+		t.Errorf("body: %+v", dep)
+	}
+}
+
+// A server without the pause ignores it and answers with a group that has
+// none, which must not read as success, or go on to make a release.
+func TestUpdateDeploymentUnansweredUpdatePauseUnsupported(t *testing.T) {
+	for name, in := range map[string]DeploymentInput{
+		"settings":     {UnansweredUpdatePauseMinutes: deploymentInt(5)},
+		"with release": {UnansweredUpdatePauseMinutes: deploymentInt(5), Firmware: "fw-2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, reqs := fakeDeploymentServer(t, func(int, deploymentRequest) (int, string) {
+				return http.StatusOK, `{"data":{"name":"production"}}`
+			})
+			_, err := c.UpdateDeployment(context.Background(), "acme", "thermostat", "production", in)
+			if !errors.Is(err, ErrUpdatePauseUnsupported) {
+				t.Errorf("want ErrUpdatePauseUnsupported, got %v", err)
+			}
+			if in.Firmware != "" && !strings.Contains(err.Error(), "the new release was not created") {
+				t.Errorf("should say there's no release, got %v", err)
+			}
+			if len(*reqs) != 1 {
+				t.Errorf("want only the settings PUT, got %+v", *reqs)
+			}
+		})
 	}
 }
