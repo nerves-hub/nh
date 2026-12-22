@@ -25,10 +25,15 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nerves-hub/nh/internal/api"
 	"github.com/nerves-hub/nh/internal/config"
+	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 )
 
@@ -46,8 +51,8 @@ registry.
 A deployment group release can carry them along with its firmware: see
 "nh deployment release create --component-artifact".
 
-Files are uploaded in the web interface, since NervesHub's API has no endpoint
-for it. These commands need NervesHub v2.6.0 or later.`,
+These commands need NervesHub v2.6.0 or later, and upload and add-image a
+release newer than v2.6.1.`,
 }
 
 func init() {
@@ -118,6 +123,132 @@ func shortDigest(version string) string {
 		return "sha256:" + hex[:12]
 	}
 	return version
+}
+
+// ── upload ──────────────────────────────────────────────────────────────────
+
+var componentArtifactUploadCmd = &cobra.Command{
+	Use:   "upload <path>",
+	Short: "Upload a file as a version of a component model",
+	Long: `Upload a file that a component model can be updated with: a UF2 file, a Zigbee
+OTA file, a container image archive, or any other firmware or config file.
+
+--namespace, --vendor and --model name the component model exactly as devices
+report it, and a device in the product must already report it.
+
+--version must be exactly what a component reports once it runs the file, or its
+update never counts as done. It is required, except for the two kinds of file
+that say their own:
+
+  - A Zigbee OTA file is for a Zigbee model from the manufacturer it names. Its
+    version defaults to the one in its header, such as 0x00001006, and it always
+    fills the key "firmware".
+  - A container image archive is the gzipped output of "docker save" (Docker 25
+    or later) or "podman save --format oci-archive", for one platform. Its key
+    and version are always its own, so --key and --version are ignored. Its
+    label defaults to the image's tag. To have devices pull the image from its
+    registry instead, use add-image.
+
+--key is the versions key the file fills, such as keypad_config; the default is
+firmware. This needs a NervesHub release newer than v2.6.1.`,
+	Example: `  # New firmware for a microcontroller
+  nh component-artifact upload power-controller.uf2 \
+    --namespace mcu --vendor raspberrypi --model rp2350 --version 1.5.0
+
+  # A Zigbee OTA file, which has its own version
+  nh component-artifact upload SNZB-02D-1006.ota \
+    --namespace zigbee --vendor 1286 --model SNZB-02D --label 1.0.6`,
+	Args: exactlyOneArg(
+		"component artifact file path missing",
+		"too many arguments: provide a single file path",
+	),
+	RunE: runComponentArtifactUpload,
+}
+
+func init() {
+	f := componentArtifactUploadCmd.Flags()
+	f.String("namespace", "", "the component model's namespace, such as mcu or zigbee (required)")
+	f.String("vendor", "", "the component model's vendor (required)")
+	f.String("model", "", "the component model (required)")
+	f.String("key", "", "the versions key the file fills (default: firmware)")
+	f.String("version", "", "what a component reports once it runs the file (required unless the file has its own)")
+	f.String("label", "", "shown in place of the version")
+	f.String("notes", "", "notes about the version")
+	componentArtifactCmd.AddCommand(componentArtifactUploadCmd)
+}
+
+func runComponentArtifactUpload(cmd *cobra.Command, args []string) error {
+	path := args[0]
+	in := api.ComponentArtifactInput{
+		Namespace: mustString(cmd, "namespace"),
+		Vendor:    mustString(cmd, "vendor"),
+		Model:     mustString(cmd, "model"),
+		Key:       mustString(cmd, "key"),
+		Version:   mustString(cmd, "version"),
+		Notes:     mustString(cmd, "notes"),
+	}
+	if in.Namespace == "" || in.Vendor == "" || in.Model == "" {
+		return errors.New("--namespace, --vendor and --model are required: they name the component model the file is for")
+	}
+	for _, name := range []string{"key", "version"} {
+		if cmd.Flags().Changed(name) && mustString(cmd, name) == "" {
+			return fmt.Errorf("--%s cannot be empty", name)
+		}
+	}
+	if cmd.Flags().Changed("label") {
+		label := mustString(cmd, "label")
+		in.Label = &label
+	}
+
+	cfg := config.From(cmd.Context())
+	org, product, err := requireOrgProduct(cfg)
+	if err != nil {
+		return err
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory, not a file", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	// Files can be large, so use a client without the default per-request
+	// timeout; cancellation still flows through the context.
+	client, err := newAuthedClient(cfg, api.WithHTTPClient(&http.Client{}))
+	if err != nil {
+		return err
+	}
+
+	var body io.Reader = file
+	var bar *progressbar.ProgressBar
+	if stderrIsTerminal(cmd) && info.Size() > 0 {
+		bar = newTransferBar(cmd.ErrOrStderr(), "Uploading "+filepath.Base(path), info.Size())
+		reader := progressbar.NewReader(file, bar)
+		body = &reader
+	}
+	a, err := client.UploadComponentArtifact(cmd.Context(), org, product, path, body, in)
+	finishBar(bar)
+	if err != nil {
+		return err
+	}
+
+	w := cmd.OutOrStdout()
+	if cfg.Output == config.OutputJSON {
+		return printJSON(w, a)
+	}
+	version := a.Version
+	if a.Label != "" {
+		version = fmt.Sprintf("%s (%q)", version, a.Label)
+	}
+	fmt.Fprintf(w, "Uploaded %s %s of %s/%s to %s/%s\nUUID: %s\n", a.Key, version, a.Vendor, a.Model, org, product, a.UUID)
+	return nil
 }
 
 // ── add-image ───────────────────────────────────────────────────────────────

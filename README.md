@@ -307,8 +307,13 @@ release can deliver to devices)
 devices, such as a Zigbee sensor or a container, which a release can carry
 (needs NervesHub v2.6.0 or later)
 - `list` — the product's component artifacts by component model, with the UUID a
-  release names each by. Files are uploaded in the web interface; the API has no
-  endpoint for it
+  release names each by
+- `upload <path>` — upload a UF2 file, Zigbee OTA file, container image archive
+  or other file as a version of the component model `--namespace`, `--vendor`
+  and `--model` name (needs a release newer than v2.6.1). `--version` must be
+  exactly what a component reports once it runs the file; a Zigbee OTA file and
+  an image archive have their own. `--key` defaults to `firmware`; `--label` and
+  `--notes` are optional
 - `add-image <image>` — add a container image version from its index, for a
   private image NervesHub can't read from its registry (needs a release newer
   than v2.6.1). `--index <path>` (`-` for stdin) is the index exactly as the
