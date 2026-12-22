@@ -177,6 +177,19 @@ func TestParseTrustAndGoManifestTooLarge(t *testing.T) {
 	}
 }
 
+func TestParseTrustAndGoManifestMaxEntries(t *testing.T) {
+	manifest := func(n int) []byte { return []byte("[" + strings.Repeat("{},", n-1) + "{}]") }
+
+	// The entries are no good, but there aren't too many of them.
+	if _, err := ParseTrustAndGoManifest(manifest(MaxDeviceImportEntries)); err != nil {
+		t.Errorf("a manifest at the limit should be read, got %v", err)
+	}
+	_, err := ParseTrustAndGoManifest(manifest(MaxDeviceImportEntries + 1))
+	if err == nil || !strings.Contains(err.Error(), "has 10001 entries, and NervesHub accepts at most 10000 in one import") {
+		t.Errorf("want an error with the count, got %v", err)
+	}
+}
+
 func TestParseTrustAndGoManifestFileErrors(t *testing.T) {
 	cases := map[string]string{
 		`{"header":{}}`: "must be a JSON list",

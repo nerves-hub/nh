@@ -189,6 +189,16 @@ func (c *Client) postRawText(ctx context.Context, path string, query url.Values)
 // When progress is non-nil it is called with the cumulative bytes streamed and
 // the total from Content-Length (0 when the length is unknown).
 func (c *Client) GetRaw(ctx context.Context, path string, query url.Values, dst io.Writer, progress func(read, total int64)) error {
+	return c.getStream(ctx, path, query, "", func(resp *http.Response) error {
+		return copyBody(resp, dst, progress)
+	})
+}
+
+// getStream issues a GET to path and hands a successful (2xx) response to
+// read, which may stream its body; the body is closed afterwards. Non-2xx
+// responses are returned as *APIError without calling read. accept, when not
+// empty, is sent as the Accept header.
+func (c *Client) getStream(ctx context.Context, path string, query url.Values, accept string, read func(*http.Response) error) error {
 	endpoint, err := c.resolve(path, query)
 	if err != nil {
 		return err
@@ -197,6 +207,9 @@ func (c *Client) GetRaw(ctx context.Context, path string, query url.Values, dst 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("api: building request: %w", err)
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	if c.token != "" {
@@ -215,7 +228,12 @@ func (c *Client) GetRaw(ctx context.Context, path string, query url.Values, dst 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return parseError(resp)
 	}
+	return read(resp)
+}
 
+// copyBody streams resp's body to dst, reporting progress as GetRaw
+// describes.
+func copyBody(resp *http.Response, dst io.Writer, progress func(read, total int64)) error {
 	src := io.Reader(resp.Body)
 	if progress != nil {
 		src = &countingReader{r: resp.Body, total: max(resp.ContentLength, 0), onChange: progress}
