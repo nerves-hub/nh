@@ -361,7 +361,7 @@ func TestDeploymentUpdateFallsBackWithoutReleaseAPI(t *testing.T) {
 	}
 	want := []struct{ method, path string }{
 		{http.MethodPut, releaseGroupPath},
-		{http.MethodPost, releaseGroupPath + "/releases"},
+		{http.MethodGet, releaseGroupPath + "/releases"},
 		{http.MethodPut, releaseGroupPath},
 		{http.MethodPut, releaseGroupPath},
 	}

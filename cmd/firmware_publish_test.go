@@ -84,11 +84,18 @@ func publishServerFor(t *testing.T, releases bool) (srv *httptest.Server, deploy
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/firmwares"):
 			_, _ = w.Write([]byte(`{"data":{"uuid":"new-uuid","version":"1.4.0"}}`))
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/releases"):
+		case strings.HasSuffix(r.URL.Path, "/releases"):
 			if !releases {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"errors":{"detail":"Not Found"}}`))
 				return
+			}
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"data":[{"number":1,"is_current":true,"component_artifacts":[{"uuid":"ca-1"}]}]}`))
+				return
+			}
+			if got, _ := body["component_artifacts"].([]any); len(got) != 1 || got[0] != "ca-1" {
+				t.Errorf("the release should keep the current component artifacts, got %+v", body)
 			}
 			record(filepath.Base(filepath.Dir(r.URL.Path)), body)
 			w.WriteHeader(http.StatusCreated)
@@ -183,7 +190,7 @@ func TestFirmwareUploadDeploysToGroups(t *testing.T) {
 	}
 }
 
-// A server without the release API answers POST .../releases with 404; the
+// A server without the release API answers .../releases with 404; the
 // group is there, so the release goes out with the PUT it has always taken.
 func TestFirmwareUploadDeploysOnServerWithoutReleaseAPI(t *testing.T) {
 	stubFwupMeta(t, map[string]string{"product": "thermostat", "version": "1.4.0"})
@@ -383,6 +390,8 @@ func TestFirmwareUploadDeployFailureStillPrintsJSON(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/firmwares"):
 			_, _ = w.Write([]byte(`{"data":{"uuid":"new-uuid","version":"1.4.0"}}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/deployments/canary/releases"):
+			_, _ = w.Write([]byte(`{"data":[{"number":1,"is_current":true}]}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/deployments/canary/releases"):
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"data":{"number":2,"firmware":{"uuid":"new-uuid"}}}`))

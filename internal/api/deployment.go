@@ -290,7 +290,8 @@ func (c *Client) CreateDeployment(ctx context.Context, org, product, name string
 //
 // The release is created with POST .../releases where the server has it
 // (see CreateDeploymentRelease), and otherwise with the release PUT that
-// older servers take. A release made with the POST is followed by a read of
+// older servers take. Either way it carries the current release's component
+// artifacts. A release made with the POST is followed by a read of
 // the group, unless turning the group on returns it anyway.
 func (c *Client) UpdateDeployment(ctx context.Context, org, product, name string, in DeploymentInput) (*Deployment, error) {
 	if org == "" {

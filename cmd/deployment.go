@@ -251,8 +251,9 @@ var deploymentUpdateCmd = &cobra.Command{
 
 --firmware, --archive and --required create a new release. A new release has
 only the archive you pass with --archive, and --archive on its own keeps the
-current firmware. --required marks the new release required, so devices
-install it on the way to any later release.
+current firmware. The new release keeps the current one's component artifacts.
+--required marks it required, so devices install it on the way to any later
+release.
 
 --state, --version, --tag, --tag-operator, --delta-updatable and --notes
 change the group's own settings. --tag replaces the tag list, and --tag "" or

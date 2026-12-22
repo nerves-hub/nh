@@ -281,6 +281,7 @@ release can deliver to devices)
   change the group's settings. `--tag ""` and `--version ""` clear a condition.
   A new release and setting changes go to the server as separate requests:
   settings (and `--state off`) first, then the release, then `--state on`.
+  The new release keeps the current release's component artifacts.
   The release is created with `POST .../releases` on a server that has the
   release API, and with the older release `PUT` otherwise (`firmware upload
   --deploy` does the same)
@@ -294,7 +295,8 @@ release can deliver to devices)
   `--connecting-code-file <path>` (`-` for stdin), and
   `--connecting-code-mode first|last|override` (where the release's code runs
   relative to the group's; the server defaults to `last`). The new release
-  becomes the current one and has no archive unless `--archive` is given
+  becomes the current one and has no archive unless `--archive` is given. It has
+  no component artifacts either; `nh deployment update --firmware` keeps them
 - `release update <group> <number>` — `--required` or `--required=false`,
   `--connecting-code`, `--connecting-code-file` or `--clear-connecting-code`,
   and `--connecting-code-mode`. A release's firmware, archive, description and

@@ -215,8 +215,9 @@ var deploymentReleaseCreateCmd = &cobra.Command{
 release, and devices in the group are updated to it.
 
 --firmware is required. The release has no archive unless you pass --archive,
-whatever the previous release had. --required makes devices install it on
-the way to any later release.
+and no component artifacts, whatever the previous release had. To keep the
+current release's component artifacts, use "nh deployment update --firmware"
+instead. --required makes devices install it on the way to any later release.
 
 --connecting-code (or --connecting-code-file, - for stdin) is Elixir the
 device runs when it connects while this is its release. --connecting-code-mode
