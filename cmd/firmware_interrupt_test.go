@@ -39,8 +39,8 @@ func TestExecuteHelper(t *testing.T) {
 }
 
 // Ctrl-C in the middle of `nh firmware upload` signing must not leave the
-// decrypted private key (nh-key-*.priv) or the signed copy (nh-signed-*) in
-// $TMPDIR. Before Execute handled signals, SIGINT ended nh at once and its
+// decrypted private key (nh-key-*.priv) or the signed copy (.nh-signed-*)
+// beside the image. Before Execute handled signals, SIGINT ended nh at once and its
 // deferred removes never ran.
 func TestFirmwareUploadInterruptedRemovesKey(t *testing.T) {
 	tmp := t.TempDir()
@@ -123,6 +123,9 @@ func TestFirmwareUploadInterruptedRemovesKey(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(tmp, "nh-*")); len(left) > 0 {
 		t.Errorf("temporary files left behind after Ctrl-C: %v", left)
 	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".nh-signed-*")); len(left) > 0 {
+		t.Errorf("signed copy left behind after Ctrl-C: %v", left)
+	}
 }
 
 // Ctrl-C cancels the command's context. While fwup is signing, that must kill
@@ -202,6 +205,9 @@ func TestSignFirmwareCancelledRemovesTempFiles(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(tmp, "nh-*"))
 	if len(left) > 0 {
 		t.Errorf("temporary files left behind after cancelling: %v", left)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".nh-signed-*")); len(left) > 0 {
+		t.Errorf("signed copy left behind after cancelling: %v", left)
 	}
 }
 

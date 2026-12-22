@@ -187,7 +187,7 @@ func TestArchiveUploadSignedWithKey(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
-	if matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "nh-signed-*.fw")); len(matches) != 0 {
+	if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".nh-signed-*")); len(matches) != 0 {
 		t.Errorf("signed temp files left behind: %v", matches)
 	}
 }

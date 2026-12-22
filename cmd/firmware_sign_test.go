@@ -146,8 +146,20 @@ func TestFirmwareUploadSigned(t *testing.T) {
 		t.Errorf("output should mention signing, got %q", out)
 	}
 
+	// fwup renames the signed copy into place from beside the input, so the
+	// output must be on the same filesystem: the same directory. It must not
+	// match the *.fw glob that detects a project's firmware.
+	if len(args) == 8 {
+		if filepath.Dir(args[4]) != filepath.Dir(fwPath) {
+			t.Errorf("signed copy %s should be beside %s", args[4], fwPath)
+		}
+		if filepath.Ext(args[4]) == ".fw" {
+			t.Errorf("signed copy %s should not be named .fw", args[4])
+		}
+	}
+
 	// The signed temp file is cleaned up.
-	if matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "nh-signed-*.fw")); len(matches) != 0 {
+	if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(fwPath), ".nh-signed-*")); len(matches) != 0 {
 		t.Errorf("signed temp files left behind: %v", matches)
 	}
 }
@@ -376,10 +388,16 @@ func TestFirmwareUploadFwupMissing(t *testing.T) {
 }
 
 func TestFirmwareUploadSignFails(t *testing.T) {
-	// A stub that fails with a message on stderr.
+	// fwup reports some errors on stderr and others on stdout.
+	t.Run("stderr", func(t *testing.T) { testFirmwareUploadSignFails(t, "echo 'bad keys' >&2") })
+	t.Run("stdout", func(t *testing.T) { testFirmwareUploadSignFails(t, "echo 'bad keys'") })
+}
+
+func testFirmwareUploadSignFails(t *testing.T, report string) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "fwup")
-	script := "#!/bin/sh\necho 'bad keys' >&2\nexit 1\n"
+	script := "#!/bin/sh\n" + report + "\nexit 1\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -402,6 +420,6 @@ func TestFirmwareUploadSignFails(t *testing.T) {
 		"--uri", "https://example.com", "--token", "tok",
 	)
 	if err == nil || !strings.Contains(err.Error(), "fwup signing failed: bad keys") {
-		t.Errorf("expected fwup failure with stderr message, got %v", err)
+		t.Errorf("expected fwup failure with its message, got %v", err)
 	}
 }
