@@ -351,6 +351,20 @@ no sign-in needed); `--timeout` sets how long to wait
   `--tags ""` on update clears them) and `--language elixir|shell` (how the device
   runs the body; the server defaults to `elixir`)
 
+**`nh error`** (alias `errors`) — read the errors a product's devices report, one
+entry per distinct error (they are resolved and muted in the web interface)
+- `list` — `--status unresolved|resolved|muted|all` (default `all`), `--search`
+  (text in the reason or top frame), `--firmware <version>` (last seen on),
+  `--sort last_seen|first_seen|count`, `--page`, `--page-size` (at most 100)
+- `show <id>` — an error, the devices it was seen on, and its latest occurrence
+  with the stacktrace
+- `occurrences <id>` — its occurrences, newest first: `--limit` (1-100, default
+  20), `--offset` to page back, `--before` (ISO 8601, or an offset like `2h`);
+  `-o json` includes each one's stacktrace, message and context
+- These commands need a NervesHub server release newer than v2.6.1, and say so on
+  an older one. `show` and `occurrences` also need the server to have an
+  analytics database, which keeps occurrences for 30 days by default
+
 **`nh config`** — view and change persisted CLI defaults (see below)
 
 **`nh migrate`** — import settings and signing keys from the old Elixir CLI (see
