@@ -28,6 +28,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -73,6 +77,10 @@ var (
 	// artifacts but can't add an image from its index.
 	ErrAddImageUnsupported = errors.New("this NervesHub server can't add a container image from its index, which needs a release newer than v2.6.1; upgrade NervesHub to use it")
 )
+
+// ErrUploadComponentArtifactUnsupported is returned when the server lists
+// component artifacts but has no endpoint to upload one.
+var ErrUploadComponentArtifactUnsupported = errors.New("this NervesHub server's API can't take component artifact files, which needs a release newer than v2.6.1; upgrade NervesHub, or upload the file in the web interface")
 
 // MaxImageIndexBytes is the largest image index NervesHub reads.
 const MaxImageIndexBytes = 4 << 20
@@ -160,6 +168,118 @@ func (c *Client) AddComponentImage(ctx context.Context, org, product string, in 
 		return nil, err
 	}
 	return &resp.Data, nil
+}
+
+// ComponentArtifactInput is what a file to upload is a version of. Namespace,
+// Vendor and Model are required, and name the component model as a device
+// reports it.
+type ComponentArtifactInput struct {
+	Namespace, Vendor, Model string
+	// Key is the versions key the file fills; "" for the server's default,
+	// "firmware".
+	Key string
+	// Version is what a component reports under Key once it runs the file. It
+	// may be "" for a file that says its own: a Zigbee OTA file or a container
+	// image archive.
+	Version string
+	// Label is shown in place of the version. When it is nil the server uses
+	// an image archive's tag; a pointer to "" means no label.
+	Label *string
+	Notes string
+}
+
+// UploadComponentArtifact uploads a file as a component artifact via
+// POST /orgs/{org}/products/{product}/component_artifacts as
+// multipart/form-data. The file goes in the "file" field, under filename's
+// base name. The body is streamed, so large files are not buffered in memory.
+func (c *Client) UploadComponentArtifact(ctx context.Context, org, product, filename string, r io.Reader, in ComponentArtifactInput) (*ComponentArtifact, error) {
+	if err := requireOrgProduct(org, product); err != nil {
+		return nil, err
+	}
+	if in.Namespace == "" || in.Vendor == "" || in.Model == "" {
+		return nil, errors.New("api: a component model's namespace, vendor and model are required")
+	}
+
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	contentType := mw.FormDataContentType()
+	go func() {
+		// The result (nil on success) closes the pipe.
+		pw.CloseWithError(writeComponentArtifactForm(mw, filename, r, in))
+	}()
+
+	var resp struct {
+		Data ComponentArtifact `json:"data"`
+	}
+	err := c.postReader(ctx, componentArtifactsPath(org, product), contentType, pr, &resp)
+	// Unblock the writer goroutine if the request ended before reading the
+	// whole body (a refused connection, or an early error response).
+	pr.Close()
+	if err != nil {
+		return nil, c.explainUploadError(ctx, org, product, err)
+	}
+	return &resp.Data, nil
+}
+
+func writeComponentArtifactForm(mw *multipart.Writer, filename string, r io.Reader, in ComponentArtifactInput) error {
+	fields := [][2]string{
+		{"namespace", in.Namespace}, {"vendor", in.Vendor}, {"model", in.Model},
+		{"key", in.Key}, {"version", in.Version}, {"notes", in.Notes},
+	}
+	for _, f := range fields {
+		if f[1] == "" {
+			continue
+		}
+		if err := mw.WriteField(f[0], f[1]); err != nil {
+			return err
+		}
+	}
+	if in.Label != nil {
+		if err := mw.WriteField("label", *in.Label); err != nil {
+			return err
+		}
+	}
+	part, err := mw.CreateFormFile("file", filepath.Base(filename))
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, r); err != nil {
+		return err
+	}
+	return mw.Close()
+}
+
+// explainUploadError says whether an upload failed because the server has no
+// endpoint for it. That isn't always a 404: a server refuses a body over 1 MB
+// with a 413 before it looks for the route, and may close the connection
+// while the file is still being sent. So for those the endpoint is asked again
+// with no file, which a server that has it refuses with a 422.
+func (c *Client) explainUploadError(ctx context.Context, org, product string, err error) error {
+	var apiErr *APIError
+	isAPIErr := errors.As(err, &apiErr)
+	tooLarge := isAPIErr && apiErr.StatusCode == http.StatusRequestEntityTooLarge
+	if ctx.Err() != nil || (isAPIErr && !tooLarge && !isNotFound(err)) {
+		return err
+	}
+
+	probe := err
+	if !isNotFound(err) {
+		probe = c.Post(ctx, componentArtifactsPath(org, product), struct{}{}, nil)
+	}
+	if isNotFound(probe) {
+		_, listErr := c.listComponentArtifacts(ctx, org, product)
+		switch {
+		case listErr == nil:
+			return ErrUploadComponentArtifactUnsupported
+		case isNotFound(listErr):
+			return c.explainComponentArtifactsNotFound(ctx, org, product, probe)
+		}
+		return err
+	}
+	if tooLarge {
+		return fmt.Errorf("the file is larger than this NervesHub server accepts (its ARCHIVE_UPLOAD_MAX_SIZE setting): %w", err)
+	}
+	return err
 }
 
 // checkImageIndex refuses an index the server couldn't read as it is, and one

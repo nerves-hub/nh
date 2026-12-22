@@ -3,7 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -183,4 +187,99 @@ func TestParseImageReference(t *testing.T) {
 			t.Errorf("%q should be refused, got %+v", in, got)
 		}
 	}
+}
+
+func TestUploadComponentArtifact(t *testing.T) {
+	var got *http.Request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+		}
+		got = r
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"data":`+artifactJSON+`}`)
+	}))
+	t.Cleanup(srv.Close)
+	label := ""
+	a, err := newTestClient(t, srv).UploadComponentArtifact(context.Background(), "acme", "thermostat", "dir/power.uf2",
+		strings.NewReader("contents"), ComponentArtifactInput{Namespace: "mcu", Vendor: "raspberrypi", Model: "rp2350", Version: "1.5.0", Label: &label})
+	if err != nil || a.UUID != "ca-1" {
+		t.Fatalf("UploadComponentArtifact: %+v, %v", a, err)
+	}
+	if got.Method != http.MethodPost || got.URL.Path != testArtifactsPath {
+		t.Errorf("request: %s %s", got.Method, got.URL.Path)
+	}
+	// A label given as "" is sent; what wasn't given is left to the server.
+	want := map[string][]string{"namespace": {"mcu"}, "vendor": {"raspberrypi"}, "model": {"rp2350"}, "version": {"1.5.0"}, "label": {""}}
+	if !reflect.DeepEqual(map[string][]string(got.MultipartForm.Value), want) {
+		t.Errorf("fields: %v", got.MultipartForm.Value)
+	}
+	files := got.MultipartForm.File["file"]
+	if len(files) != 1 || files[0].Filename != "power.uf2" {
+		t.Fatalf("files: %+v", files)
+	}
+	f, err := files[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if b, _ := io.ReadAll(f); string(b) != "contents" {
+		t.Errorf("contents: %q", b)
+	}
+}
+
+// An upload a server can't take isn't always a 404: one over 1 MB is refused,
+// or cut off, before a server without the endpoint looks for its route.
+func TestUploadComponentArtifactErrors(t *testing.T) {
+	const missing, listed = http.StatusNotFound, http.StatusOK
+	cases := map[string]struct {
+		upload, probe, list int // 0 cuts the connection
+		want                string
+	}{
+		"small, no endpoint":   {missing, missing, listed, ErrUploadComponentArtifactUnsupported.Error()},
+		"large, no endpoint":   {413, missing, listed, ErrUploadComponentArtifactUnsupported.Error()},
+		"cut off, no endpoint": {0, missing, listed, ErrUploadComponentArtifactUnsupported.Error()},
+		"before v2.6.0":        {413, missing, missing, ErrComponentArtifactsUnsupported.Error()},
+		"over the limit":       {413, 422, listed, "larger than this NervesHub server accepts"},
+		"cut off":              {0, 422, listed, "api: POST"},
+		"refused":              {422, 500, listed, "api: 422"},
+	}
+	for name, tc := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			status := tc.list
+			switch {
+			case strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/"):
+				status = tc.upload
+			case r.Method == http.MethodPost:
+				status = tc.probe
+			case r.URL.Path == testProductPath:
+				status = http.StatusOK
+			}
+			if status == 0 {
+				panic(http.ErrAbortHandler)
+			}
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"data":[]}`)
+		}))
+		if name == "before v2.6.0" {
+			srv.Config.Handler = productOnly(srv.Config.Handler)
+		}
+		_, err := newTestClient(t, srv).UploadComponentArtifact(context.Background(), "acme", "thermostat", "a.bin",
+			strings.NewReader("x"), ComponentArtifactInput{Namespace: "a", Vendor: "b", Model: "c"})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want %q, got %v", name, tc.want, err)
+		}
+		srv.Close()
+	}
+}
+
+// productOnly answers a product's own path with a product, which isn't a list.
+func productOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == testProductPath {
+			fmt.Fprint(w, `{"data":{"name":"thermostat"}}`)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

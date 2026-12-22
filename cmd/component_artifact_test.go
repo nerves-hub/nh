@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,4 +137,68 @@ func TestDeploymentReleaseShowComponentArtifacts(t *testing.T) {
 	}
 	assertContains(t, out, "Component artifacts:", "container ghcr.io/acme/web image_digest 1.4.0 ("+artifactDigest[:19]+") [ca-1]",
 		"zigbee 1286/SNZB-02D firmware 0x1006 [ca-2]")
+}
+
+func TestComponentArtifactUpload(t *testing.T) {
+	var form *multipart.Form
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+		}
+		form = r.MultipartForm
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"data":{"uuid":"ca-3","namespace":"mcu","vendor":"raspberrypi","model":"rp2350","key":"bootloader","version":"1.5.0","label":"Spring","format":"uf2"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "power.uf2")
+	if err := os.WriteFile(file, []byte("contents"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	args := releaseArgs(srv, "component-artifact", "upload", file, "--namespace", "mcu", "--vendor", "raspberrypi", "--model", "rp2350",
+		"--key", "bootloader", "--version", "1.5.0", "--label", "Spring", "--notes", "why")
+	out, err := execCmd(t, "", args...)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for field, want := range map[string]string{"namespace": "mcu", "vendor": "raspberrypi", "model": "rp2350", "key": "bootloader",
+		"version": "1.5.0", "label": "Spring", "notes": "why"} {
+		if got := form.Value[field]; len(got) != 1 || got[0] != want {
+			t.Errorf("%s = %v, want %q", field, got, want)
+		}
+	}
+	if len(form.File["file"]) != 1 {
+		t.Errorf("files: %+v", form.File)
+	}
+	assertContains(t, out, `Uploaded bootloader 1.5.0 ("Spring") of raspberrypi/rp2350 to acme/thermostat`, "UUID: ca-3")
+
+	out, err = execCmd(t, "", append(args, "-o", "json")...)
+	var got map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["uuid"] != "ca-3" {
+		t.Errorf("json: %q (%v)", out, err)
+	}
+}
+
+func TestComponentArtifactUploadRefuses(t *testing.T) {
+	srv, reqs := releaseFake(t, nil)
+	dir := t.TempDir()
+	model := []string{"--namespace", "mcu", "--vendor", "raspberrypi", "--model", "rp2350"}
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no file":       {model, "file path missing"},
+		"no model":      {[]string{dir, "--namespace", "mcu", "--vendor", "raspberrypi"}, "--model are required"},
+		"empty version": {append([]string{dir, "--version", ""}, model...), "--version cannot be empty"},
+		"missing file":  {append([]string{filepath.Join(dir, "none")}, model...), "no such file"},
+		"directory":     {append([]string{dir}, model...), "is a directory"},
+	} {
+		args := append([]string{"component-artifact", "upload"}, tc.args...)
+		if _, err := execCmd(t, "", releaseArgs(srv, args...)...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want %q, got %v", name, tc.want, err)
+		}
+	}
+	if len(*reqs) != 0 {
+		t.Errorf("nothing should be sent, got %+v", *reqs)
+	}
 }
