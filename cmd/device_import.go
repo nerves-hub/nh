@@ -62,9 +62,9 @@ with JSON, is taken as CSV. --format names it instead. Pass - to read the
 file from standard input.
 
 nh checks every entry first, the way the server reads it, and sends nothing
-unless every entry is good, since older NervesHub servers accept a file
-they can't read and then drop it without saying so. --dry-run does the check
-and stops; it needs no login, org or product.
+unless every entry is good: one malformed entry can make NervesHub v2.5.4 and
+earlier drop the whole file without saying so, and newer servers refuse the
+file. --dry-run does the check and stops; it needs no login, org or product.
 
 A file can hold at most 10,000 devices, the most NervesHub takes in one
 import. Split a bigger one; each part of a CSV needs the header row.
@@ -90,8 +90,8 @@ checks the server before sending one.`,
   # Import a Trust&Go manifest, tagging every device
   nh device import manifest.json --tag batch-7 --tag eu`,
 	Args: exactlyOneArg(
-		"Manifest file missing",
-		"too many arguments: provide a single manifest file",
+		"File to import missing",
+		"too many arguments: provide a single file to import",
 	),
 	RunE: runDeviceImport,
 }
@@ -228,14 +228,14 @@ func detectImportFormat(path string, data []byte) string {
 	if strings.EqualFold(filepath.Ext(path), ".csv") {
 		return api.DeviceImportFormatCSV
 	}
-	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, api.UTF8BOM))
 	if len(trimmed) == 0 || trimmed[0] == '[' || trimmed[0] == '{' {
 		return api.DeviceImportFormatTrustAndGo
 	}
 	return api.DeviceImportFormatCSV
 }
 
-// importEntries names a manifest's entries for messages: rows of a CSV.
+// importEntries names a file's entries for messages: rows of a CSV.
 func importEntries(format string) string {
 	if format == api.DeviceImportFormatCSV {
 		return "rows"
@@ -243,18 +243,18 @@ func importEntries(format string) string {
 	return "manifest entries"
 }
 
-// readManifest reads the manifest from path, or from standard input for "-".
+// readManifest reads the file to import from path, or from standard input for "-".
 func readManifest(cmd *cobra.Command, path string) ([]byte, error) {
 	if path == "-" {
 		data, err := io.ReadAll(cmd.InOrStdin())
 		if err != nil {
-			return nil, fmt.Errorf("reading manifest from standard input: %w", err)
+			return nil, fmt.Errorf("reading the file to import from standard input: %w", err)
 		}
 		return data, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading manifest: %w", err)
+		return nil, fmt.Errorf("reading the file to import: %w", err)
 	}
 	return data, nil
 }
@@ -308,14 +308,10 @@ func renderDeviceImport(w io.Writer, r deviceImportResult) error {
 	fmt.Fprintln(w)
 
 	devices := pluralDevices(r.Devices)
-	entries := "entries"
-	if isCSV {
-		entries = "rows"
-	}
 	switch {
 	case r.Invalid > 0:
 		fmt.Fprintf(w, "%d of %d %s would not import. Fix them and run the import again; nothing was sent.\n",
-			r.Invalid, r.Devices, entries)
+			r.Invalid, r.Devices, importEntries(r.Format))
 	case r.DryRun:
 		fmt.Fprintf(w, "No problems found in %s. Dry run: nothing was sent.\n", devices)
 	default:

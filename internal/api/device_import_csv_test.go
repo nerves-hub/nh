@@ -100,6 +100,16 @@ func TestParseDeviceCSVColumns(t *testing.T) {
 		t.Errorf("row: %+v", r)
 	}
 
+	// A spreadsheet may add empty cells at the end of the header and rows,
+	// even past the header's columns.
+	m, err = ParseDeviceCSV([]byte("identifier,tags,,\nSN1,prod,, ,\nSN2,,,,,\n,,,,\n"))
+	if err != nil {
+		t.Fatalf("with empty cells at the end: %v", err)
+	}
+	if len(m.Rows) != 2 || len(m.Invalid()) != 0 || strings.Join(m.Rows[0].Tags, ",") != "prod" || m.Rows[1].Identifier != "SN2" {
+		t.Errorf("with empty cells at the end: %+v", m.Rows)
+	}
+
 	// A spreadsheet's byte order mark is dropped from what is sent.
 	m, err = ParseDeviceCSV([]byte("\xef\xbb\xbfidentifier\nSN1\n"))
 	if err != nil {
@@ -119,6 +129,7 @@ func TestParseDeviceCSVFileErrors(t *testing.T) {
 		{"unknown column", "identifier,location\nSN1,x\n", `column NervesHub doesn't import, "location"`},
 		{"no identifier", "description,tags\nx,y\n", "has no identifier column"},
 		{"duplicate column", "identifier,tags,tags\nSN1,a,b\n", "names the tags column twice"},
+		{"header of empty cells", ",,\nSN1,,\n", "has no identifier column"},
 		{"blank column", "identifier,,tags\nSN1,,a\n", "column 2 of the header row has no name"},
 		{"bad quoting", "identifier\n\"SN1\n", "not a valid CSV file"},
 		{"bare quote", "identifier,description\nSN1,a \"b\" c\n", "not a valid CSV file"},

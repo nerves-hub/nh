@@ -55,8 +55,8 @@ const MaxDeviceImportCSVBytes = 32_000_000
 // column rather than drop what it holds.
 var deviceCSVColumns = []string{"identifier", "description", "tags", "product", "org", "certificates"}
 
-// utf8BOM is what a spreadsheet may put at the start of a CSV it saves.
-var utf8BOM = []byte("\xef\xbb\xbf")
+// UTF8BOM is what a spreadsheet may put at the start of a CSV it saves.
+var UTF8BOM = []byte("\xef\xbb\xbf")
 
 // ParseDeviceCSV reads a device CSV, the format ExportDevices writes, and
 // checks every row the way NervesHub reads it. It returns an error when the
@@ -73,7 +73,7 @@ func ParseDeviceCSV(data []byte) (*ImportManifest, error) {
 		return nil, fmt.Errorf("the file is %d bytes, and NervesHub accepts at most %d in one import: split it into smaller files, each with the header row",
 			len(data), MaxDeviceImportCSVBytes)
 	}
-	data = bytes.TrimPrefix(data, utf8BOM)
+	data = bytes.TrimPrefix(data, UTF8BOM)
 
 	r := csv.NewReader(bytes.NewReader(data))
 	// Rows are checked against the header here, so a short or long one is
@@ -87,6 +87,7 @@ func ParseDeviceCSV(data []byte) (*ImportManifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("not a valid CSV file: %w", err)
 	}
+	header = trimBlankCells(header)
 	columns, err := deviceCSVHeader(header)
 	if err != nil {
 		return nil, err
@@ -104,7 +105,7 @@ func ParseDeviceCSV(data []byte) (*ImportManifest, error) {
 		}
 		// NervesHub skips a row whose cells are all empty, as a spreadsheet
 		// may leave at the end.
-		if blankRecord(record) {
+		if record = trimBlankCells(record); len(record) == 0 {
 			continue
 		}
 		// Past the limit the rows are only counted, for the message below.
@@ -187,14 +188,15 @@ func parseDeviceCSVRow(n int, header []string, columns map[string]int, record []
 	return row
 }
 
-// blankRecord reports whether every cell of record is empty or spaces.
-func blankRecord(record []string) bool {
-	for _, cell := range record {
-		if strings.TrimSpace(cell) != "" {
-			return false
-		}
+// trimBlankCells drops the cells at the end of a row, the header included,
+// that are empty or only spaces, as NervesHub does: a spreadsheet may write
+// more of them than there are columns.
+func trimBlankCells(record []string) []string {
+	n := len(record)
+	for n > 0 && strings.TrimSpace(record[n-1]) == "" {
+		n--
 	}
-	return true
+	return record[:n]
 }
 
 // parseCSVTags reads a tags cell as NervesHub casts tags

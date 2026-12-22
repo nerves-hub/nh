@@ -33,6 +33,7 @@ import (
 
 	"github.com/nerves-hub/nh/internal/api"
 	"github.com/nerves-hub/nh/internal/config"
+	"github.com/nerves-hub/nh/internal/interrupt"
 	"github.com/schollz/progressbar/v3"
 	"github.com/spf13/cobra"
 )
@@ -162,6 +163,7 @@ func runDeviceExport(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("creating temporary file: %w", err)
 	}
 	tmpName := tmp.Name()
+	defer interrupt.RemoveOnExit(tmpName)()
 	err = client.ExportDevices(cmd.Context(), org, product, opts, tmp, onProgress)
 	finishBar(bar)
 	if err != nil {

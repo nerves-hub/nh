@@ -81,7 +81,7 @@ func TestDeviceImportDryRunInvalid(t *testing.T) {
 	if err == nil || err.Error() != "1 of 2 manifest entries have problems: nothing was sent" {
 		t.Fatalf("want a problems error, got %v", err)
 	}
-	for _, want := range []string{"SN0001", "broken", "error: payload is missing or not a string", "1 of 2 entries would not import"} {
+	for _, want := range []string{"SN0001", "broken", "error: payload is missing or not a string", "1 of 2 manifest entries would not import"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -235,8 +235,8 @@ func TestDeviceImportFileErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"device", "import"}, "Manifest file missing"},
-		{[]string{"device", "import", filepath.Join(dir, "missing.json"), "--dry-run"}, "reading manifest"},
+		{[]string{"device", "import"}, "File to import missing"},
+		{[]string{"device", "import", filepath.Join(dir, "missing.json"), "--dry-run"}, "reading the file to import"},
 		{[]string{"device", "import", notList, "--dry-run"}, "must be a JSON list of entries"},
 		{[]string{"device", "import", notList, "--dry-run", "--tag", "has space"}, "invalid --tag"},
 	}
