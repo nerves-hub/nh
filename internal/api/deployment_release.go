@@ -39,7 +39,7 @@ type DeploymentRelease struct {
 	Firmware    Firmware `json:"firmware"`
 	ArchiveUUID string   `json:"archive_uuid"`
 	// ComponentArtifacts are the updates the release carries for components
-	// attached to a device. Servers before v2.6.0 don't send them.
+	// attached to a device.
 	ComponentArtifacts []ReleaseComponentArtifact `json:"component_artifacts,omitempty"`
 	Required           bool                       `json:"required"`
 	Description        string                     `json:"description"`

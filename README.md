@@ -344,13 +344,15 @@ devices, such as a Zigbee sensor or a container, which a release can carry
 - `release show <group> <number>` — one release, including its component
   artifacts, description, notes and connecting code
 - `release create <group>` — `--firmware <uuid>` (required), `--archive`,
-  `--component-artifact <uuid>` (repeatable), `--required`, `--description`, `--notes`, `--connecting-code` or
-  `--connecting-code-file <path>` (`-` for stdin), and
+  `--component-artifact <uuid>` (repeatable), `--required`, `--description`,
+  `--notes`, `--connecting-code` or `--connecting-code-file <path>` (`-` for
+  stdin), and
   `--connecting-code-mode first|last|override` (where the release's code runs
   relative to the group's; the server defaults to `last`). The new release
   becomes the current one and has no archive unless `--archive` is given, and
   no component artifacts but the ones `--component-artifact` names;
-  `nh deployment update --firmware` keeps the current release's
+  `nh deployment update --firmware` keeps the current release's component
+  artifacts
 - `release update <group> <number>` — `--required` or `--required=false`,
   `--connecting-code`, `--connecting-code-file` or `--clear-connecting-code`,
   and `--connecting-code-mode`. A release's firmware, archive, description and
